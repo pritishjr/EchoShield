@@ -41,6 +41,7 @@ class _FakeRedis:
         self.fail = False
         self.get_calls = 0
         self.set_calls = 0
+        self.ping_calls = 0
 
     async def get(self, key: str) -> str | None:
         self.get_calls += 1
@@ -55,6 +56,7 @@ class _FakeRedis:
         self.store[key] = value
 
     async def ping(self) -> bool:
+        self.ping_calls += 1
         if self.fail:
             raise RedisError("connection lost")
         return True
@@ -106,12 +108,14 @@ async def test_redis_cache_circuit_breaker_and_corrupt_json(monkeypatch) -> None
         assert await redis_cache.get("ok") is None
         assert fake.get_calls == calls_before + 1  # skipped while circuit open
         assert await redis_cache.ping_redis() == "down"
+        assert fake.ping_calls == 0  # ping respects open circuit too
 
         # After cooldown expires and Redis recovers, circuit closes again
         now = 85.0
         fake.fail = False
         assert await redis_cache.get("ok") == {"redacted_text": "hello"}
         assert await redis_cache.ping_redis() == "up"
+        assert fake.ping_calls == 1
     finally:
         await redis_cache.close_redis_client()
 

@@ -14,6 +14,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.api import websocket as ws_mod
 from app.cache import redis_cache
 from app.core import lifespan as lifespan_mod
+from app.core.metrics import CHUNKS_TOTAL, REDACTIONS_TOTAL, WS_REJECTIONS_TOTAL
 from app.main import create_app
 from app.schemas.audio import AudioStreamMessage
 from app.services import pipeline
@@ -115,14 +116,21 @@ def test_healthz_readyz_and_metrics(api_client, monkeypatch) -> None:
 def test_websocket_auth_and_query_validation(api_client, monkeypatch) -> None:
     client, _redis_state, _executor = api_client
     monkeypatch.setattr(ws_mod.settings, "API_KEY", "top-secret-key")
+    unauth_before = WS_REJECTIONS_TOTAL.labels(reason="unauthorized")._value.get()
+    chunks_before = CHUNKS_TOTAL.labels(status="ok", source="worker")._value.get()
+    redactions_before = REDACTIONS_TOTAL._value.get()
 
-    # Missing or wrong key rejected before accept
+    # Missing, wrong, and non-ASCII keys rejected cleanly (no TypeError)
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/audio"):
             pass
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/audio", headers={"X-API-Key": "wrong"}):
             pass
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/audio", headers={"X-API-Key": b"h\xe9llo"}):
+            pass
+    assert WS_REJECTIONS_TOTAL.labels(reason="unauthorized")._value.get() == unauth_before + 3
 
     # Invalid query params rejected before accept
     with pytest.raises(WebSocketDisconnect):
@@ -141,10 +149,14 @@ def test_websocket_auth_and_query_validation(api_client, monkeypatch) -> None:
         ):
             pass
 
-    # Valid Bearer token connects cleanly
+    # Valid X-API-Key header connects cleanly
+    with client.websocket_connect("/ws/audio", headers={"X-API-Key": "top-secret-key"}):
+        pass
+
+    # Blank X-API-Key falls back to Authorization: Bearer and records chunk + redaction metrics
     with client.websocket_connect(
         "/ws/audio?encoding=wav&language=en",
-        headers={"Authorization": "Bearer top-secret-key"},
+        headers={"X-API-Key": "   ", "Authorization": "Bearer top-secret-key"},
     ) as ws:
         ws.send_bytes(_make_wav())
         msg = _message_adapter.validate_python(ws.receive_json())
@@ -153,6 +165,9 @@ def test_websocket_auth_and_query_validation(api_client, monkeypatch) -> None:
         assert msg.redacted_text == "Contact [REDACTED_EMAIL]"
         assert msg.redaction_count == 1
         assert msg.language == "en"
+
+    assert CHUNKS_TOTAL.labels(status="ok", source="worker")._value.get() == chunks_before + 1
+    assert REDACTIONS_TOTAL._value.get() == redactions_before + 1
 
 
 def test_websocket_pcm16_silence_errors_size_and_rate_limit(api_client, monkeypatch) -> None:
