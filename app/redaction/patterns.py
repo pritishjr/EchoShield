@@ -2,16 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import NamedTuple, Protocol
+from typing import NamedTuple
 
 
 class RedactionResult(NamedTuple):
     text: str
     count: int
-
-
-class Redactor(Protocol):
-    def redact(self, text: str) -> RedactionResult: ...
 
 
 EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -26,9 +22,11 @@ API_KEY_GENERIC_PATTERN = re.compile(
     r"[A-Za-z0-9_-]+\b"
 )
 CC_CANDIDATE_PATTERN = re.compile(r"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)")
-SSN_PATTERN = re.compile(r"\b(?!000|666|9\d{2})\d{3}[- ](?!00)\d{2}[- ](?!0000)\d{4}\b")
+SSN_PATTERN = re.compile(
+    r"(?<![\w-])(?!000|666|9\d{2})\d{3}[- ](?!00)\d{2}[- ](?!0000)\d{4}(?![\w-])"
+)
 PHONE_PATTERN = re.compile(
-    r"(?<!\w)(?:\+?\d{1,3}[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}\b"
+    r"(?<![\w-])(?:\+?\d{1,3}[-.\s]?)?(?:\(\d{3}\)[-.\s]?|\d{3}[-.\s])\d{3}[-.\s]\d{4}(?![\w-])"
 )
 
 
@@ -62,49 +60,40 @@ def _compute_ruleset_version() -> str:
 RULESET_VERSION: str = _compute_ruleset_version()
 
 
-class RegexRedactor:
-    """Deterministic sub-ms PII redactor returning redacted text and match count."""
-
-    def redact(self, text: str) -> RedactionResult:
-        if not text:
-            return RedactionResult(text=text, count=0)
-
-        total = 0
-
-        text, n = EMAIL_PATTERN.subn("[REDACTED_EMAIL]", text)
-        total += n
-
-        text, n = API_KEY_PREFIXED_PATTERN.subn("[REDACTED_API]", text)
-        total += n
-
-        text, n = API_KEY_GENERIC_PATTERN.subn("[REDACTED_API]", text)
-        total += n
-
-        cc_count = 0
-
-        def _replace_cc(match: re.Match[str]) -> str:
-            nonlocal cc_count
-            raw = match.group(0)
-            digits = "".join(ch for ch in raw if ch.isdigit())
-            if 13 <= len(digits) <= 19 and _luhn_valid(digits):
-                cc_count += 1
-                return "[REDACTED_CC]"
-            return raw
-
-        text = CC_CANDIDATE_PATTERN.sub(_replace_cc, text)
-        total += cc_count
-
-        text, n = SSN_PATTERN.subn("[REDACTED_SSN]", text)
-        total += n
-
-        text, n = PHONE_PATTERN.subn("[REDACTED_PHONE]", text)
-        total += n
-
-        return RedactionResult(text=text, count=total)
-
-
-default_redactor = RegexRedactor()
-
-
 def redact_text(text: str) -> RedactionResult:
-    return default_redactor.redact(text)
+    """Deterministic sub-ms PII redactor returning redacted text and match count."""
+    if not text:
+        return RedactionResult(text=text, count=0)
+
+    total = 0
+
+    text, n = EMAIL_PATTERN.subn("[REDACTED_EMAIL]", text)
+    total += n
+
+    text, n = API_KEY_PREFIXED_PATTERN.subn("[REDACTED_API]", text)
+    total += n
+
+    text, n = API_KEY_GENERIC_PATTERN.subn("[REDACTED_API]", text)
+    total += n
+
+    cc_count = 0
+
+    def _replace_cc(match: re.Match[str]) -> str:
+        nonlocal cc_count
+        raw = match.group(0)
+        digits = "".join(ch for ch in raw if ch.isdigit())
+        if 13 <= len(digits) <= 19 and _luhn_valid(digits):
+            cc_count += 1
+            return "[REDACTED_CC]"
+        return raw
+
+    text = CC_CANDIDATE_PATTERN.sub(_replace_cc, text)
+    total += cc_count
+
+    text, n = SSN_PATTERN.subn("[REDACTED_SSN]", text)
+    total += n
+
+    text, n = PHONE_PATTERN.subn("[REDACTED_PHONE]", text)
+    total += n
+
+    return RedactionResult(text=text, count=total)
