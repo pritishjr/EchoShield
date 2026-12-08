@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+import io
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import soundfile
+
+from app.workers import pool as worker_pool
+from app.workers import transcribe
+from app.workers.types import AudioConfig, AudioDecodeError, TranscriptionResult
+
+
+def _make_wav(
+    freq_hz: float = 440.0,
+    sample_rate: int = 16000,
+    amp: float = 0.2,
+    channels: int = 1,
+) -> bytes:
+    t = np.linspace(0.0, 0.25, int(sample_rate * 0.25), endpoint=False, dtype=np.float32)
+    wave = (amp * np.sin(2.0 * np.pi * freq_hz * t)).astype(np.float32)
+    if channels == 2:
+        wave = np.stack([wave, wave], axis=1)
+    buf = io.BytesIO()
+    soundfile.write(buf, wave, sample_rate, format="WAV", subtype="PCM_16")
+    return buf.getvalue()
+
+
+def _make_pcm16(amp: float = 0.2, sample_rate: int = 16000) -> bytes:
+    t = np.linspace(0.0, 0.25, int(sample_rate * 0.25), endpoint=False, dtype=np.float32)
+    samples = (amp * np.sin(2.0 * np.pi * 440.0 * t) * 32767).astype("<i2")
+    return samples.tobytes()
+
+
+class _StubModel:
+    def __init__(self, text: str = "My SSN is 123-45-6789", language: str = "en") -> None:
+        self.text = text
+        self.language = language
+        self.calls: list[dict] = []
+
+    def transcribe(self, audio, *, language=None, beam_size=1, vad_filter=False):
+        self.calls.append(
+            {
+                "len": len(audio),
+                "language": language,
+                "beam_size": beam_size,
+                "vad_filter": vad_filter,
+            }
+        )
+        return [SimpleNamespace(text=self.text)], SimpleNamespace(language=self.language)
+
+
+def test_transcribe_wav_and_redact_zero_retention() -> None:
+    stub = _StubModel()
+    transcribe.set_model(stub)
+    try:
+        # 48 kHz stereo WAV exercises downmix + resample to 16 kHz (~4000 samples for 0.25s)
+        wav = _make_wav(sample_rate=48000, channels=2)
+        result = transcribe.transcribe_and_redact(wav, AudioConfig(encoding="wav", language="en"))
+    finally:
+        transcribe.set_model(None)
+
+    assert isinstance(result, TranscriptionResult)
+    assert not hasattr(result, "raw_text")
+    assert result.redacted_text == "My SSN is [REDACTED_SSN]"
+    assert result.redaction_count == 1
+    assert result.language == "en"
+    assert result.is_silent is False
+    assert abs(stub.calls[0]["len"] - 4000) <= 2
+
+
+def test_transcribe_pcm16_and_silence_gate_skips_model() -> None:
+    stub = _StubModel()
+    transcribe.set_model(stub)
+    try:
+        silent_pcm = _make_pcm16(amp=0.0)
+        res = transcribe.transcribe_and_redact(
+            silent_pcm, AudioConfig(encoding="pcm16", sample_rate=16000)
+        )
+    finally:
+        transcribe.set_model(None)
+
+    assert res.is_silent is True
+    assert res.redacted_text == ""
+    assert res.redaction_count == 0
+    assert len(stub.calls) == 0
+
+
+def test_transcribe_raises_decode_errors_and_missing_model() -> None:
+    transcribe.set_model(None)
+    with pytest.raises(RuntimeError, match="no model loaded"):
+        transcribe.transcribe_and_redact(b"\x00\x00")
+
+    transcribe.set_model(_StubModel())
+    try:
+        with pytest.raises(AudioDecodeError):
+            transcribe.transcribe_and_redact(b"not-a-wav", AudioConfig(encoding="wav"))
+        with pytest.raises(AudioDecodeError):
+            transcribe.transcribe_and_redact(b"\x01\x02\x03", AudioConfig(encoding="pcm16"))
+        with pytest.raises(AudioDecodeError):
+            transcribe.transcribe_and_redact(b"", AudioConfig(encoding="pcm16"))
+    finally:
+        transcribe.set_model(None)
+
+
+def test_cgroup_cpu_limit_parsing(tmp_path) -> None:
+    v2 = tmp_path / "cpu.max"
+    v2.write_text("200000 100000\n", encoding="utf-8")
+    assert worker_pool._cgroup_cpu_limit(v2_path=v2) == 2
+
+    v2.write_text("max 100000\n", encoding="utf-8")
+    assert worker_pool._cgroup_cpu_limit(
+        v2_path=v2, v1_quota_path=tmp_path / "missing", v1_period_path=tmp_path / "missing"
+    ) is None
