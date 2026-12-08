@@ -18,21 +18,19 @@ from app.core.metrics import (
 )
 from app.schemas.audio import ErrorResponse, TranscriptResponse
 from app.services.pipeline import PipelineError, process_chunk
-from app.workers.types import AudioConfig
+from app.workers.types import MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, AudioConfig
 
 logger = logging.getLogger("api.websocket")
 
 router = APIRouter()
 
-_MIN_SAMPLE_RATE = 8000
-_MAX_SAMPLE_RATE = 48000
 _LANGUAGE_RE = re.compile(r"^[a-z]{2,3}$")
 _active_connections: int = 0
 
 
 def _extract_api_key(websocket: WebSocket) -> str | None:
-    if api_key := websocket.headers.get("x-api-key"):
-        return api_key.strip()
+    if api_key := websocket.headers.get("x-api-key", "").strip():
+        return api_key
     auth = websocket.headers.get("authorization", "").strip()
     if auth.lower().startswith("bearer "):
         return auth[7:].strip()
@@ -52,7 +50,7 @@ def _parse_audio_config(websocket: WebSocket) -> AudioConfig | None:
             sample_rate = int(sr_raw)
         except ValueError:
             return None
-        if not (_MIN_SAMPLE_RATE <= sample_rate <= _MAX_SAMPLE_RATE):
+        if not (MIN_SAMPLE_RATE <= sample_rate <= MAX_SAMPLE_RATE):
             return None
 
     lang_raw = websocket.query_params.get("language")
@@ -76,7 +74,7 @@ async def audio_websocket_stream(websocket: WebSocket) -> None:
 
     if settings.API_KEY:
         provided = _extract_api_key(websocket) or ""
-        if not hmac.compare_digest(provided, settings.API_KEY):
+        if not hmac.compare_digest(provided.encode("utf-8"), settings.API_KEY.encode("utf-8")):
             WS_REJECTIONS_TOTAL.labels(reason="unauthorized").inc()
             logger.warning("rejected unauthorized websocket handshake")
             await websocket.close(code=1008, reason="unauthorized")

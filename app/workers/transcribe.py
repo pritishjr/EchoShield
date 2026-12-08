@@ -7,13 +7,17 @@ from typing import Any
 
 from app.core.config import settings
 from app.redaction.patterns import redact_text
-from app.workers.types import AudioConfig, AudioDecodeError, TranscriptionResult
+from app.workers.types import (
+    MAX_SAMPLE_RATE,
+    MIN_SAMPLE_RATE,
+    AudioConfig,
+    AudioDecodeError,
+    TranscriptionResult,
+)
 
 logger = logging.getLogger("worker.transcribe")
 
 _TARGET_SAMPLE_RATE = 16000
-_MIN_SAMPLE_RATE = 8000
-_MAX_SAMPLE_RATE = 48000
 _MAX_CHANNELS = 2
 _MAX_CHUNK_DURATION_SECONDS = 60.0
 
@@ -44,7 +48,7 @@ def _decode_wav(audio_bytes: bytes) -> tuple[Any, int]:
         raise AudioDecodeError(f"expected WAV container, got {info.format}")
     if not (1 <= info.channels <= _MAX_CHANNELS):
         raise AudioDecodeError(f"unsupported channel count: {info.channels}")
-    if not (_MIN_SAMPLE_RATE <= info.samplerate <= _MAX_SAMPLE_RATE):
+    if not (MIN_SAMPLE_RATE <= info.samplerate <= MAX_SAMPLE_RATE):
         raise AudioDecodeError(f"unsupported sample rate: {info.samplerate}")
     if info.frames <= 0:
         raise AudioDecodeError("decoded audio contains no samples")
@@ -79,7 +83,7 @@ def _to_mono_16k(audio: Any, sample_rate: int) -> Any:
         audio = audio.mean(axis=1)
     if audio.size == 0:
         raise AudioDecodeError("decoded audio contains no samples")
-    if not (_MIN_SAMPLE_RATE <= sample_rate <= _MAX_SAMPLE_RATE):
+    if not (MIN_SAMPLE_RATE <= sample_rate <= MAX_SAMPLE_RATE):
         raise AudioDecodeError(f"unsupported sample rate: {sample_rate}")
     if audio.size / sample_rate > _MAX_CHUNK_DURATION_SECONDS:
         raise AudioDecodeError("audio chunk exceeds max duration")

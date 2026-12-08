@@ -5,6 +5,9 @@ from typing import Literal
 
 AudioEncoding = Literal["wav", "pcm16"]
 
+MIN_SAMPLE_RATE = 8000
+MAX_SAMPLE_RATE = 48000
+
 
 @dataclass(frozen=True, slots=True)
 class AudioConfig:

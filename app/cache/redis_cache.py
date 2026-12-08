@@ -109,16 +109,23 @@ def _reset_circuit() -> None:
 
 
 async def ping_redis() -> Literal["up", "down", "disabled"]:
-    """Live health check for /readyz; closes circuit immediately if Redis recovers."""
+    """Readiness probe respecting the cooldown circuit breaker to avoid hammering dead Redis."""
+    global _probe_in_flight
     client = get_redis_client()
     if client is None:
         return "disabled"
+    allowed, is_probe = _enter_redis_call()
+    if not allowed:
+        return "down"
     try:
         if await client.ping():
             _reset_circuit()
             return "up"
     except RedisError:
         _trip_circuit()
+    finally:
+        if is_probe:
+            _probe_in_flight = False
     return "down"
 
 
