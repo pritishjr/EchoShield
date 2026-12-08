@@ -1,6 +1,5 @@
 import hashlib
 
-#we use this to convert a window of raw audio signal to its "hashed" form (garbage string value). this is useful since it helps us skip the ai translation phase if we already have the hashed value of a audio sample (eg: 1ms of .wav file)
 
 def audio_hash(audio_bytes: bytes) -> str:
     """
