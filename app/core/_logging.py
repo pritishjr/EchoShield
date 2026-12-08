@@ -1,48 +1,40 @@
-
-#main goal is to setup logging which configures for proper logging.
+from __future__ import annotations
 
 import logging
 import sys
+from contextvars import ContextVar
 
-#importing the app base configurations
-from app.core.config import Settings
+connection_id_var: ContextVar[str] = ContextVar("connection_id", default="-")
 
-def setup_logging(log_level) -> logging.Logger:
-    
-    #creating a custom logger
-    logger = logging.getLogger("audio_logger")
-    
-    #checking is there is anything written about the logger.DEBUG in <settings>
-    # and/or initializing + setting the logging levels.
-    # log_level = logging.INFO
-    
-    logger.setLevel(level=log_level)
-    
-    # Prevent log messages from being duplicated if setup_logging is called twice
-    if logger.hasHandlers():
-        logger.handlers.clear()
-        
-    # Create a console handler
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(log_level)
-    
-    # Create a formatter that includes the Process ID (%(process)d)
-    # This is critical for debugging our ProcessPoolExecutor
-    formatter = logging.Formatter(
-        fmt="%(asctime)s | %(levelname)-8s | PID:%(process)d | %(name)s | %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S"
+
+class _ConnectionIdFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.connection_id = connection_id_var.get()
+        return True
+
+
+def setup_logging(log_level: str | int = "INFO") -> logging.Logger:
+    """Configure the root logger so all module loggers inherit the PID/CID format."""
+    root = logging.getLogger()
+    root.setLevel(log_level)
+
+    if root.hasHandlers():
+        root.handlers.clear()
+
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setLevel(log_level)
+    handler.addFilter(_ConnectionIdFilter())
+    handler.setFormatter(
+        logging.Formatter(
+            fmt=(
+                "%(asctime)s | %(levelname)-8s | PID:%(process)d | "
+                "CID:%(connection_id)s | %(name)s | %(message)s"
+            ),
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
     )
-    
-    # Attach formatter to handler, and handler to logger
-    console_handler.setFormatter(formatter)
-    logger.addHandler(console_handler)
-    
-    # Silence noisy third-party libraries if necessary
+    root.addHandler(handler)
+
     logging.getLogger("multipart").setLevel(logging.WARNING)
     logging.getLogger("passlib").setLevel(logging.WARNING)
-    
-    return logger
-
-# Expose a pre-configured logger instance
-level = logging.INFO
-logger = setup_logging(log_level=level)
+    return root
