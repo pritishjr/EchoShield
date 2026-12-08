@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 
 import pytest
 from redis.exceptions import RedisError
@@ -110,5 +112,58 @@ async def test_redis_cache_circuit_breaker_and_corrupt_json(monkeypatch) -> None
         fake.fail = False
         assert await redis_cache.get("ok") == {"redacted_text": "hello"}
         assert await redis_cache.ping_redis() == "up"
+    finally:
+        await redis_cache.close_redis_client()
+
+
+@pytest.mark.asyncio
+async def test_redis_circuit_allows_single_half_open_probe(monkeypatch) -> None:
+    gate = asyncio.Event()
+    started = asyncio.Event()
+    calls = 0
+
+    class _SlowFailRedis(_FakeRedis):
+        async def get(self, key: str) -> str | None:
+            nonlocal calls
+            calls += 1
+            started.set()
+            await gate.wait()
+            raise RedisError("still down")
+
+    now = 100.0
+    monkeypatch.setattr("app.cache.redis_cache.time.monotonic", lambda: now)
+    monkeypatch.setattr(redis_cache.settings, "REDIS_CIRCUIT_COOLDOWN_SECONDS", 30.0)
+    monkeypatch.setattr(redis_cache, "_client", _SlowFailRedis())
+    monkeypatch.setattr(redis_cache, "_disabled", False)
+    # Cooldown already expired (100.0 >= 90.0): circuit is half-open
+    monkeypatch.setattr(redis_cache, "_circuit_open_until", 90.0)
+    monkeypatch.setattr(redis_cache, "_probe_in_flight", False)
+
+    try:
+        probe_task = asyncio.create_task(redis_cache.get("k"))
+        await started.wait()
+
+        # Concurrent caller skips Redis immediately while single probe is in flight
+        assert await redis_cache.get("k") is None
+        assert calls == 1
+
+        gate.set()
+        assert await probe_task is None
+        assert redis_cache._probe_in_flight is False
+        assert redis_cache._is_circuit_open() is True
+    finally:
+        await redis_cache.close_redis_client()
+
+
+@pytest.mark.asyncio
+async def test_redis_create_client_redacts_password_in_logs(monkeypatch, caplog) -> None:
+    await redis_cache.close_redis_client()
+    monkeypatch.setattr(redis_cache.settings, "REDIS_URL", "redis://user:supersecret@localhost:6379/0")
+    monkeypatch.setattr(redis_cache.redis, "from_url", lambda *_a, **_kw: _FakeRedis())
+    try:
+        with caplog.at_level(logging.INFO, logger="cache.redis"):
+            redis_cache.create_redis_client()
+        assert "supersecret" not in caplog.text
+        assert "redis://localhost:6379/0" in caplog.text
     finally:
         await redis_cache.close_redis_client()

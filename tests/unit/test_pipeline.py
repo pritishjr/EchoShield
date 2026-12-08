@@ -141,3 +141,101 @@ async def test_drain_background_tasks_cancels_stuck_writes() -> None:
     assert len(pipeline._background_tasks) == 1
     await pipeline.drain_background_tasks(timeout=0.05)
     assert len(pipeline._background_tasks) == 0
+
+
+@pytest.mark.asyncio
+async def test_pipeline_rejects_corrupt_language_and_shares_wav_key(monkeypatch) -> None:
+    # Corrupt non-string language must degrade to miss instead of crashing TranscriptResponse
+    assert pipeline._from_cache_entry({"redacted_text": "hi", "language": 12345}) is None
+
+    # WAV cache key ignores caller sample_rate because WAV header carries its own rate
+    k1 = pipeline._cache_key("abc", AudioConfig(encoding="wav", sample_rate=16000, language="en"))
+    k2 = pipeline._cache_key("abc", AudioConfig(encoding="wav", sample_rate=48000, language="en"))
+    k3 = pipeline._cache_key("abc", AudioConfig(encoding="pcm16", sample_rate=16000, language="en"))
+    k4 = pipeline._cache_key("abc", AudioConfig(encoding="pcm16", sample_rate=48000, language="en"))
+    assert k1 == k2
+    assert k3 != k4
+
+
+@pytest.mark.asyncio
+async def test_pipeline_semaphore_backpressure_times_out_waiting_caller(monkeypatch) -> None:
+    import threading
+
+    release = threading.Event()
+    entered = threading.Event()
+
+    async def fake_redis_get(_key: str):
+        return None
+
+    async def fake_redis_set(_key: str, _value: dict, ttl_seconds=None):
+        return None
+
+    def blocking_worker(_b: bytes, _cfg: AudioConfig) -> TranscriptionResult:
+        entered.set()
+        release.wait(timeout=2.0)
+        return TranscriptionResult(redacted_text="done", duration_ms=10.0)
+
+    monkeypatch.setattr(redis_cache, "get", fake_redis_get)
+    monkeypatch.setattr(redis_cache, "set", fake_redis_set)
+    monkeypatch.setattr(pipeline, "transcribe_and_redact", blocking_worker)
+    monkeypatch.setattr(pipeline.settings, "MAX_INFLIGHT_POOL_TASKS", 1)
+    monkeypatch.setattr(pipeline.settings, "CHUNK_TIMEOUT_SECONDS", 0.08)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        monkeypatch.setattr(worker_pool, "get_pool", lambda: executor)
+        first = asyncio.create_task(pipeline.process_chunk(b"chunk-1"))
+        await asyncio.to_thread(entered.wait, 1.0)
+
+        # Second caller cannot acquire the 1-slot semaphore before CHUNK_TIMEOUT_SECONDS
+        with pytest.raises(pipeline.PipelineError) as exc_info:
+            await pipeline.process_chunk(b"chunk-2")
+        assert exc_info.value.code == "timeout"
+
+        release.set()
+        await asyncio.gather(first, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_lifespan_rollback_and_shutdown_order(monkeypatch) -> None:
+    from fastapi import FastAPI
+
+    from app.core import lifespan as lifespan_mod
+
+    events: list[str] = []
+
+    def fake_create_redis():
+        events.append("create_redis")
+
+    async def fake_close_redis():
+        events.append("close_redis")
+
+    async def fake_drain():
+        events.append("drain")
+
+    monkeypatch.setattr(lifespan_mod, "create_redis_client", fake_create_redis)
+    monkeypatch.setattr(lifespan_mod, "close_redis_client", fake_close_redis)
+    monkeypatch.setattr(lifespan_mod, "drain_background_tasks", fake_drain)
+    monkeypatch.setattr(lifespan_mod, "shutdown_pool", lambda: events.append("shutdown_pool"))
+
+    # Startup failure in create_pool must roll back Redis
+    monkeypatch.setattr(
+        lifespan_mod, "create_pool", lambda: (_ for _ in ()).throw(RuntimeError("pool boom"))
+    )
+    with pytest.raises(RuntimeError, match="pool boom"):
+        async with lifespan_mod.lifespan(FastAPI()):
+            pass
+    assert events == ["create_redis", "close_redis"]
+
+    # Clean lifecycle runs shutdown in exact order: pool -> drain -> close_redis
+    events.clear()
+    monkeypatch.setattr(lifespan_mod, "create_pool", lambda: events.append("create_pool"))
+    async with lifespan_mod.lifespan(FastAPI()):
+        events.append("running")
+    assert events == [
+        "create_redis",
+        "create_pool",
+        "running",
+        "shutdown_pool",
+        "drain",
+        "close_redis",
+    ]
