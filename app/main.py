@@ -19,6 +19,7 @@ setup_logging(log_level=settings.LOG_LEVEL)
 
 from fastapi import FastAPI  # noqa: E402
 
+from app.api.health import router as health_router  # noqa: E402
 from app.api.websocket import router as websocket_router  # noqa: E402
 from app.core.lifespan import lifespan  # noqa: E402
 
@@ -32,6 +33,7 @@ def create_app() -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+    app.include_router(health_router)
     app.include_router(websocket_router)
     return app
 

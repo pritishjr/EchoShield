@@ -8,6 +8,7 @@ from app.cache import redis_cache
 from app.cache.hashing import audio_hash
 from app.cache.local_cache import LocalCache
 from app.core.config import settings
+from app.core.metrics import CHUNKS_TOTAL, REDACTIONS_TOTAL
 from app.redaction.patterns import RULESET_VERSION
 from app.workers import pool
 from app.workers.transcribe import transcribe_and_redact
@@ -48,6 +49,7 @@ async def process_chunk(
     try:
         hashed_audio = audio_hash(audio_bytes)
     except ValueError as exc:
+        CHUNKS_TOTAL.labels(status="error", source="none").inc()
         raise PipelineError("empty audio chunk", code="invalid_audio") from exc
 
     cfg = audio_cfg or AudioConfig(
@@ -62,6 +64,8 @@ async def process_chunk(
         cached = _from_cache_entry(tier1_hit)
         if cached is not None:
             logger.debug("cache hit (tier1/local): %s", key)
+            status = "silent" if cached.is_silent else "ok"
+            CHUNKS_TOTAL.labels(status=status, source="tier1").inc()
             return cached
 
     tier2_hit = await redis_cache.get(key)
@@ -70,6 +74,8 @@ async def process_chunk(
         if cached is not None:
             logger.debug("cache hit (tier2/redis): %s", key)
             _local_cache.set(key, tier2_hit)
+            status = "silent" if cached.is_silent else "ok"
+            CHUNKS_TOTAL.labels(status=status, source="tier2").inc()
             return cached
 
     logger.debug("cache miss (both tiers) — submitting to worker pool: %s", key)
@@ -78,6 +84,10 @@ async def process_chunk(
     entry = _to_cache_entry(result)
     _local_cache.set(key, entry)
     _fire_and_forget(redis_cache.set(key, entry))
+    status = "silent" if result.is_silent else "ok"
+    CHUNKS_TOTAL.labels(status=status, source="worker").inc()
+    if result.redaction_count > 0:
+        REDACTIONS_TOTAL.inc(result.redaction_count)
     return result
 
 
@@ -99,12 +109,15 @@ async def _run_in_pool(audio_bytes: bytes, cfg: AudioConfig) -> TranscriptionRes
                     pool.get_pool(), transcribe_and_redact, audio_bytes, cfg
                 )
     except TimeoutError as exc:
+        CHUNKS_TOTAL.labels(status="error", source="none").inc()
         logger.warning("chunk transcription timed out after %.1fs", settings.CHUNK_TIMEOUT_SECONDS)
         raise PipelineError("chunk transcription timed out", code="timeout") from exc
     except AudioDecodeError as exc:
+        CHUNKS_TOTAL.labels(status="error", source="none").inc()
         logger.warning("audio decode failed for chunk: %s", exc)
         raise PipelineError("could not decode audio chunk", code="invalid_audio") from exc
     except Exception as exc:
+        CHUNKS_TOTAL.labels(status="error", source="none").inc()
         logger.exception("unexpected worker failure")
         raise PipelineError("transcription failed", code="internal_error") from exc
 
