@@ -14,6 +14,8 @@ logger = logging.getLogger("worker.transcribe")
 _TARGET_SAMPLE_RATE = 16000
 _MIN_SAMPLE_RATE = 8000
 _MAX_SAMPLE_RATE = 48000
+_MAX_CHANNELS = 2
+_MAX_CHUNK_DURATION_SECONDS = 60.0
 
 _model: Any = None
 
@@ -33,6 +35,23 @@ def _decode_wav(audio_bytes: bytes) -> tuple[Any, int]:
     if not audio_bytes:
         raise AudioDecodeError("empty audio chunk")
     try:
+        # Validate header before decoding so compressed/forged payloads cannot blow up RAM.
+        info = soundfile.info(io.BytesIO(audio_bytes))
+    except Exception as exc:
+        raise AudioDecodeError("invalid WAV audio payload") from exc
+
+    if info.format != "WAV":
+        raise AudioDecodeError(f"expected WAV container, got {info.format}")
+    if not (1 <= info.channels <= _MAX_CHANNELS):
+        raise AudioDecodeError(f"unsupported channel count: {info.channels}")
+    if not (_MIN_SAMPLE_RATE <= info.samplerate <= _MAX_SAMPLE_RATE):
+        raise AudioDecodeError(f"unsupported sample rate: {info.samplerate}")
+    if info.frames <= 0:
+        raise AudioDecodeError("decoded audio contains no samples")
+    if info.frames / info.samplerate > _MAX_CHUNK_DURATION_SECONDS:
+        raise AudioDecodeError("audio chunk exceeds max duration")
+
+    try:
         audio, sample_rate = soundfile.read(
             io.BytesIO(audio_bytes), dtype="float32", always_2d=False
         )
@@ -48,8 +67,6 @@ def _decode_pcm16(audio_bytes: bytes, sample_rate: int) -> tuple[Any, int]:
         raise AudioDecodeError("empty audio chunk")
     if len(audio_bytes) % 2 != 0:
         raise AudioDecodeError("PCM16 payload must have an even byte length")
-    if not (_MIN_SAMPLE_RATE <= sample_rate <= _MAX_SAMPLE_RATE):
-        raise AudioDecodeError(f"unsupported sample rate: {sample_rate}")
 
     pcm = np.frombuffer(audio_bytes, dtype="<i2")
     return pcm.astype(np.float32) / 32768.0, sample_rate
@@ -62,8 +79,12 @@ def _to_mono_16k(audio: Any, sample_rate: int) -> Any:
         audio = audio.mean(axis=1)
     if audio.size == 0:
         raise AudioDecodeError("decoded audio contains no samples")
-    if sample_rate <= 0:
-        raise AudioDecodeError(f"invalid sample rate: {sample_rate}")
+    if not (_MIN_SAMPLE_RATE <= sample_rate <= _MAX_SAMPLE_RATE):
+        raise AudioDecodeError(f"unsupported sample rate: {sample_rate}")
+    if audio.size / sample_rate > _MAX_CHUNK_DURATION_SECONDS:
+        raise AudioDecodeError("audio chunk exceeds max duration")
+    if not np.isfinite(audio).all():
+        raise AudioDecodeError("audio contains non-finite samples")
     if sample_rate == _TARGET_SAMPLE_RATE:
         return audio.astype(np.float32, copy=False)
 
