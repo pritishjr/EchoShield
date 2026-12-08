@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.redaction.patterns import RULESET_VERSION, RegexRedactor, redact_text
+from app.redaction.patterns import RULESET_VERSION, redact_text
 
 
 def test_redact_empty_and_clean_text() -> None:
@@ -12,12 +12,15 @@ def test_redact_empty_and_clean_text() -> None:
     assert "1234567890123456" in res.text
 
 
-def test_redact_ssn_dash_and_space() -> None:
-    res = redact_text("My SSN is 123-45-6789 and backup 987 65 4321 or 234 56 7890.")
-    # 987 is invalid SSN area (9xx), while 123-45-6789 and 234 56 7890 are valid
-    assert "[REDACTED_SSN]" in res.text
-    assert "123-45-6789" not in res.text
-    assert "234 56 7890" not in res.text
+def test_redact_ssn_dash_space_and_hyphen_boundaries() -> None:
+    res = redact_text(
+        "SSN 123-45-6789 and 234 56 7890, "
+        "but not 987 65 4321, 999-123-45-6789, or 123-45-6789-0001."
+    )
+    assert res.text == (
+        "SSN [REDACTED_SSN] and [REDACTED_SSN], "
+        "but not 987 65 4321, 999-123-45-6789, or 123-45-6789-0001."
+    )
     assert res.count == 2
 
 
@@ -30,14 +33,15 @@ def test_redact_luhn_credit_cards_only() -> None:
 
 def test_redact_email_phone_and_api_keys() -> None:
     sample = (
-        "Email alice@example.com, call (415) 555-2671, "
+        "Email alice@example.com, call (415) 555-2671 or (415)555-2671, not ID-415-555-2671, "
         "key sk-proj1234567890abcdef and token aB3dE6gH9jK2mN5pQ8rS1tU4."
     )
-    res = RegexRedactor().redact(sample)
+    res = redact_text(sample)
     assert "[REDACTED_EMAIL]" in res.text
-    assert "[REDACTED_PHONE]" in res.text
+    assert res.text.count("[REDACTED_PHONE]") == 2
+    assert "ID-415-555-2671" in res.text
     assert res.text.count("[REDACTED_API]") == 2
-    assert res.count == 4
+    assert res.count == 5
 
 
 def test_generic_api_key_lookahead_stays_within_token() -> None:

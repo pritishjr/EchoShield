@@ -70,21 +70,58 @@ def test_transcribe_wav_and_redact_zero_retention() -> None:
     assert abs(stub.calls[0]["len"] - 4000) <= 2
 
 
-def test_transcribe_pcm16_and_silence_gate_skips_model() -> None:
-    stub = _StubModel()
+def test_transcribe_pcm16_speech_and_silence_gate() -> None:
+    stub = _StubModel(text="Call (415)555-2671")
     transcribe.set_model(stub)
     try:
-        silent_pcm = _make_pcm16(amp=0.0)
-        res = transcribe.transcribe_and_redact(
-            silent_pcm, AudioConfig(encoding="pcm16", sample_rate=16000)
+        speech = transcribe.transcribe_and_redact(
+            _make_pcm16(amp=0.2, sample_rate=8000),
+            AudioConfig(encoding="pcm16", sample_rate=8000),
+        )
+        silent = transcribe.transcribe_and_redact(
+            _make_pcm16(amp=0.0),
+            AudioConfig(encoding="pcm16", sample_rate=16000),
         )
     finally:
         transcribe.set_model(None)
 
-    assert res.is_silent is True
-    assert res.redacted_text == ""
-    assert res.redaction_count == 0
-    assert len(stub.calls) == 0
+    assert speech.is_silent is False
+    assert speech.redacted_text == "Call [REDACTED_PHONE]"
+    assert speech.redaction_count == 1
+    assert abs(stub.calls[0]["len"] - 4000) <= 2
+
+    assert silent.is_silent is True
+    assert silent.redacted_text == ""
+    assert silent.redaction_count == 0
+    assert len(stub.calls) == 1
+
+
+def test_transcribe_rejects_forged_wav_flac_and_nan() -> None:
+    buf_1hz = io.BytesIO()
+    soundfile.write(buf_1hz, np.ones(100, dtype=np.float32), 1, format="WAV", subtype="PCM_16")
+
+    buf_flac = io.BytesIO()
+    soundfile.write(buf_flac, np.zeros(16000, dtype=np.float32), 16000, format="FLAC")
+
+    buf_nan = io.BytesIO()
+    soundfile.write(
+        buf_nan,
+        np.array([float("nan")] * 100, dtype=np.float32),
+        16000,
+        format="WAV",
+        subtype="FLOAT",
+    )
+
+    transcribe.set_model(_StubModel())
+    try:
+        with pytest.raises(AudioDecodeError, match="unsupported sample rate"):
+            transcribe.transcribe_and_redact(buf_1hz.getvalue(), AudioConfig(encoding="wav"))
+        with pytest.raises(AudioDecodeError, match="expected WAV"):
+            transcribe.transcribe_and_redact(buf_flac.getvalue(), AudioConfig(encoding="wav"))
+        with pytest.raises(AudioDecodeError, match="non-finite"):
+            transcribe.transcribe_and_redact(buf_nan.getvalue(), AudioConfig(encoding="wav"))
+    finally:
+        transcribe.set_model(None)
 
 
 def test_transcribe_raises_decode_errors_and_missing_model() -> None:
@@ -104,12 +141,48 @@ def test_transcribe_raises_decode_errors_and_missing_model() -> None:
         transcribe.set_model(None)
 
 
-def test_cgroup_cpu_limit_parsing(tmp_path) -> None:
+def test_cgroup_cpu_limit_and_worker_count_resolution(tmp_path, monkeypatch) -> None:
     v2 = tmp_path / "cpu.max"
     v2.write_text("200000 100000\n", encoding="utf-8")
     assert worker_pool._cgroup_cpu_limit(v2_path=v2) == 2
 
     v2.write_text("max 100000\n", encoding="utf-8")
-    assert worker_pool._cgroup_cpu_limit(
-        v2_path=v2, v1_quota_path=tmp_path / "missing", v1_period_path=tmp_path / "missing"
-    ) is None
+    assert (
+        worker_pool._cgroup_cpu_limit(
+            v2_path=v2, v1_quota_path=tmp_path / "missing", v1_period_path=tmp_path / "missing"
+        )
+        is None
+    )
+
+    monkeypatch.setattr(worker_pool.settings, "POOL_WORKERS", None)
+    monkeypatch.setattr(worker_pool.os, "cpu_count", lambda: 16)
+    monkeypatch.setattr(worker_pool, "_cgroup_cpu_limit", lambda: 4)
+    assert worker_pool._resolve_worker_count() == 3
+
+    monkeypatch.setattr(worker_pool.settings, "POOL_WORKERS", 2)
+    assert worker_pool._resolve_worker_count() == 2
+
+
+def test_create_pool_resets_singleton_if_warmup_fails(monkeypatch) -> None:
+    shutdown_called = False
+
+    class _FakePool:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        def shutdown(self, **_kwargs) -> None:
+            nonlocal shutdown_called
+            shutdown_called = True
+
+    monkeypatch.setattr(worker_pool, "_pool", None)
+    monkeypatch.setattr(worker_pool, "_resolve_worker_count", lambda: 1)
+    monkeypatch.setattr(worker_pool, "ProcessPoolExecutor", _FakePool)
+    monkeypatch.setattr(
+        worker_pool, "_warm_up_workers", lambda _p, _n: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
+
+    with pytest.raises(RuntimeError, match="boom"):
+        worker_pool.create_pool()
+
+    assert shutdown_called is True
+    assert worker_pool._pool is None
