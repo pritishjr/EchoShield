@@ -25,7 +25,7 @@ from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, Field
 
-from app.workers.transcribe import TranscriptionResult
+from app.workers.types import TranscriptionResult
 
 #schema1
 class TranscriptResponse(BaseModel):

@@ -1,172 +1,145 @@
-
-"""
-app/workers/transcribe.py
-
-Runs INSIDE a worker process — never inside the async event loop.
-Owns two things:
-
-1. The process-local model slot (set once by init_worker.py, read on
-   every task after that).
-2. transcribe_and_redact() — the function actually submitted to the
-   ProcessPoolExecutor per audio chunk via
-   `loop.run_in_executor(pool, transcribe_and_redact, audio_bytes)`.
-
-Because this module is only ever imported inside worker processes,
-each worker owns its own private copy of `_model`. There is no shared
-state and no locking required between sibling workers.
-
-All of this happens per chunk inside a worker process concurrently
-"""
-
 from __future__ import annotations
 
-import os
 import io
-
 import logging
 import time
-from dataclasses import dataclass
-from typing import Optional
+from typing import Any
 
-import numpy as np
-import soundfile
-
-from app.redaction.patterns import redaction_regex_patterns
 from app.core.config import settings
+from app.redaction.patterns import redact_text
+from app.workers.types import AudioConfig, AudioDecodeError, TranscriptionResult
 
 logger = logging.getLogger("worker.transcribe")
 
-# Set once by init_worker.init_worker(), read many times after that.
-_model = None
+_TARGET_SAMPLE_RATE = 16000
+_MIN_SAMPLE_RATE = 8000
+_MAX_SAMPLE_RATE = 48000
+
+_model: Any = None
 
 
-def set_model(model) -> None:
-    """Called exactly once by init_worker.py, right after the model
-    finishes loading for this process."""
+def set_model(model: Any) -> None:
     global _model
     _model = model
 
 
-def get_model():
-    """Exposed mainly for tests — lets a test inject a stub model
-    directly, without going through the full executor + initializer
-    machinery."""
+def get_model() -> Any:
     return _model
 
 
-@dataclass
-class TranscriptionResult:
-    """
-    Return type of transcribe_and_redact(). This crosses the process
-    boundary back to the event loop via pickling, so keep it a plain,
-    simple, picklable data container — no live objects (models,
-    sockets, file handles) belong on this class.
+def _decode_wav(audio_bytes: bytes) -> tuple[Any, int]:
+    import soundfile
 
-    `redacted_text` is the only field safe to forward to the client.
-    `raw_text` is included for server-side audit/QA logging only —
-    it still contains unredacted PII.
-    """
-    redacted_text: str
-    duration_ms: float
-    language: str | None = None
-    is_silent: bool = False
-    redaction_count: int = 0
-    error: Optional[str] = None
-    raw_text: str | None = None
+    if not audio_bytes:
+        raise AudioDecodeError("empty audio chunk")
+    try:
+        audio, sample_rate = soundfile.read(
+            io.BytesIO(audio_bytes), dtype="float32", always_2d=False
+        )
+    except Exception as exc:
+        raise AudioDecodeError("invalid WAV audio payload") from exc
+    return audio, int(sample_rate)
 
 
-#incase input is a non-header-less, wrapped (wav) file, decode using this function.
-def _decode_wav_blob(audio_bytes: bytes) -> np.ndarray:
-    """strips the 44 byte wav header off to extract the audio data."""
-    
-    audio_data, sample_rate = soundfile.read(io.BytesIO(audio_bytes), dtype="float32")
-    
-    #extract the true sample-rate:
-    sample_rate = sample_rate if sample_rate is not None else settings.SAMPLING_RATE
+def _decode_pcm16(audio_bytes: bytes, sample_rate: int) -> tuple[Any, int]:
+    import numpy as np
 
-    #ensure audio_data be 1D (for 1D input)
-    if audio_data.ndim > 1:
-        audio_data = audio_data.mean(axis = 1)
-    
-    return audio_data
+    if not audio_bytes:
+        raise AudioDecodeError("empty audio chunk")
+    if len(audio_bytes) % 2 != 0:
+        raise AudioDecodeError("PCM16 payload must have an even byte length")
+    if not (_MIN_SAMPLE_RATE <= sample_rate <= _MAX_SAMPLE_RATE):
+        raise AudioDecodeError(f"unsupported sample rate: {sample_rate}")
+
+    pcm = np.frombuffer(audio_bytes, dtype="<i2")
+    return pcm.astype(np.float32) / 32768.0, sample_rate
 
 
-def _decode_pcm16(audio_bytes: bytes) -> np.ndarray:
-    """Raw PCM16LE bytes -> float32 array in [-1.0, 1.0], the format
-    faster-whisper expects when handed a numpy array directly (as
-    opposed to a file path)."""
-    pcm16 = np.frombuffer(audio_bytes, dtype=np.int16)
-    return pcm16.astype(np.float32) / 32768.0
+def _to_mono_16k(audio: Any, sample_rate: int) -> Any:
+    import numpy as np
+
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    if audio.size == 0:
+        raise AudioDecodeError("decoded audio contains no samples")
+    if sample_rate <= 0:
+        raise AudioDecodeError(f"invalid sample rate: {sample_rate}")
+    if sample_rate == _TARGET_SAMPLE_RATE:
+        return audio.astype(np.float32, copy=False)
+
+    # shortcut: linear np.interp avoids scipy/soxr dependency;
+    # upgrade to scipy.signal.resample_poly if ASR accuracy degrades on non-16kHz inputs
+    target_len = max(1, int(round(audio.size * _TARGET_SAMPLE_RATE / sample_rate)))
+    old_idx = np.linspace(0.0, 1.0, num=audio.size, endpoint=False)
+    new_idx = np.linspace(0.0, 1.0, num=target_len, endpoint=False)
+    return np.interp(new_idx, old_idx, audio).astype(np.float32)
 
 
-def transcribe_and_redact(audio_bytes: bytes) -> TranscriptionResult: 
-    """
-    The function the ProcessPoolExecutor actually runs per chunk.
+def _is_silent(audio: Any, threshold: float) -> bool:
+    import numpy as np
 
-    Steps, entirely inside this worker process:
-      1. Decode raw PCM bytes into the float32 array Whisper expects.
-      2. Transcribe using the model this worker loaded at startup.
-      3. Redact PII from the resulting text.
-      4. Return a picklable result.
-      
-    a silent or flawed chunk must be caught and passed through the error field (logger) not raised! else this would halt/kill the process from the worker pool (unlike the case of handling when the model fails to load). we want all the processes to be up and running at all times.
-    """
-    start = time.perf_counter() #for run-time calculations
+    if threshold <= 0.0:
+        return False
+    rms = float(np.sqrt(np.mean(audio * audio)))
+    return rms < threshold
+
+
+def transcribe_and_redact(
+    audio_bytes: bytes,
+    audio_cfg: AudioConfig | None = None,
+    *,
+    beam_size: int | None = None,
+    vad_filter: bool | None = None,
+    silence_rms_threshold: float | None = None,
+) -> TranscriptionResult:
+    """Decode, silence-gate, transcribe, and redact one chunk inside a worker process."""
+    start = time.perf_counter()
 
     if _model is None:
-        # Should be unreachable if init_worker succeeded, but guard
-        # explicitly rather than segfaulting into an AttributeError
-        # deep inside faster_whisper's internals.
+        raise RuntimeError("worker has no model loaded")
+
+    cfg = audio_cfg or AudioConfig(
+        encoding="wav",
+        sample_rate=settings.SAMPLING_RATE,
+        language=settings.WHISPER_LANGUAGE,
+    )
+
+    if cfg.encoding == "wav":
+        audio, sample_rate = _decode_wav(audio_bytes)
+    elif cfg.encoding == "pcm16":
+        audio, sample_rate = _decode_pcm16(audio_bytes, cfg.sample_rate)
+    else:
+        raise AudioDecodeError(f"unsupported encoding: {cfg.encoding}")
+
+    audio_16k = _to_mono_16k(audio, sample_rate)
+    threshold = (
+        settings.SILENCE_RMS_THRESHOLD
+        if silence_rms_threshold is None
+        else silence_rms_threshold
+    )
+    if _is_silent(audio_16k, threshold):
         return TranscriptionResult(
             redacted_text="",
-            raw_text="",
-            duration_ms=0.0,
-            error="worker has no model loaded",
+            duration_ms=(time.perf_counter() - start) * 1000,
+            language=None,
+            is_silent=True,
+            redaction_count=0,
         )
 
-    try:
-        #converting the raw 16-bit PCM bytes into 32 bit floating-point audio numpy array: (defined earlier)
-        audio_array = _decode_pcm16(audio_bytes)
+    segments, info = _model.transcribe(
+        audio_16k,
+        language=cfg.language,
+        beam_size=settings.BEAM_SIZE if beam_size is None else beam_size,
+        vad_filter=settings.VAD_FILTER if vad_filter is None else vad_filter,
+    )
+    raw_text = " ".join(seg.text.strip() for seg in segments if seg.text).strip()
+    redacted = redact_text(raw_text)
+    del raw_text  # zero-retention: discard raw PII immediately inside the worker
 
-        """FAST INFERENCE: (faster-whisper)"""
-        # beam_size=1 (greedy decode) trades a little accuracy for
-        # latency — appropriate for a ~1-second streaming chunk, where
-        # the next chunk will supply more context anyway. Revisit if
-        # per-chunk transcript quality proves too noisy in practice.
-        segments, _info = _model.transcribe(
-            audio_array,
-            language="en",
-            beam_size=1,
-            vad_filter=False,  # chunks are already pre-segmented by the caller
-        )
-        raw_text = " ".join(segment.text.strip() for segment in segments).strip() #extract raw text (stays in memory?)
-        redacted_text = redaction_regex_patterns(raw_text) #redact raw text
-
-        #high accuracy latency (run-time) computation using time (ms)
-        duration_ms = (time.perf_counter() - start) * 1000
-        
-        return TranscriptionResult(
-            redacted_text=redacted_text,
-            raw_text=raw_text,
-            duration_ms=duration_ms,
-        )
-
-    except Exception as exc:  # noqa: BLE001 — intentionally broad; see docstring
-        logger.exception("transcribe_and_redact failed on a chunk")
-        duration_ms = (time.perf_counter() - start) * 1000
-        return TranscriptionResult(
-            redacted_text="",
-            raw_text="",
-            duration_ms=duration_ms,
-            error=str(exc),
-        )
-        
-class AudioDecodeError(Exception):
-    """Raised when the audio bytes cannot be decoded due to corrupt connection or any other potential """
-    
-    #why are we returning pass?
-    #this is a custom exception function which can be called to mark an exception in the case of audio chunk not able to 
-    pass
-
-#so <transcribe_and_redact> returns a TranscriptionResult data object that stores not only the redacted text but also the raw text. (see notes)
-#this is for server-side quality assurance and auditing purposes. this data must complly with certain data security compliances.
+    return TranscriptionResult(
+        redacted_text=redacted.text,
+        duration_ms=(time.perf_counter() - start) * 1000,
+        language=getattr(info, "language", None),
+        is_silent=False,
+        redaction_count=redacted.count,
+    )

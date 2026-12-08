@@ -38,7 +38,8 @@ from app.cache.hashing import audio_hash
 from app.cache.local_cache import LocalCache
 from app.core.config import settings
 from app.workers import pool
-from app.workers.transcribe import AudioDecodeError, TranscriptionResult, transcribe_and_redact
+from app.workers.transcribe import transcribe_and_redact
+from app.workers.types import AudioDecodeError, TranscriptionResult
 
 logger = logging.getLogger("services.pipeline")
 
@@ -146,7 +147,6 @@ def _to_cache_entry(result: TranscriptionResult) -> dict[str, Any]:
     """
     return {
         "redacted_text": result.redacted_text,
-        "raw_text": result.raw_text,
         "redaction_count": result.redaction_count,
         "language": result.language,
         "is_silent": result.is_silent,
@@ -164,7 +164,6 @@ def _from_cache_entry(entry: dict[str, Any]) -> TranscriptionResult:
     """
     return TranscriptionResult(
         redacted_text=entry["redacted_text"],
-        raw_text=entry.get("raw_text"),
         redaction_count=entry.get("redaction_count", 0),
         language=entry.get("language"),
         duration_ms=0.0,
