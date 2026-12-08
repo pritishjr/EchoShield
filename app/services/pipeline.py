@@ -83,8 +83,9 @@ async def process_chunk(
 
 def _cache_key(hashed_audio: str, cfg: AudioConfig) -> str:
     language = cfg.language or "auto"
+    rate = "hdr" if cfg.encoding == "wav" else str(cfg.sample_rate)
     return (
-        f"{hashed_audio}:{cfg.encoding}:{cfg.sample_rate}:{language}:"
+        f"{hashed_audio}:{cfg.encoding}:{rate}:{language}:"
         f"{settings.MODEL_NAME}:{settings.COMPUTE_TYPE}:{RULESET_VERSION}"
     )
 
@@ -122,6 +123,10 @@ def _from_cache_entry(entry: dict[str, Any]) -> TranscriptionResult | None:
     if not isinstance(redacted_text, str):
         logger.warning("ignoring malformed cache entry missing string redacted_text")
         return None
+    language = entry.get("language")
+    if language is not None and not isinstance(language, str):
+        logger.warning("ignoring malformed cache entry with non-string language")
+        return None
     try:
         redaction_count = int(entry.get("redaction_count", 0))
     except (TypeError, ValueError):
@@ -130,7 +135,7 @@ def _from_cache_entry(entry: dict[str, Any]) -> TranscriptionResult | None:
     return TranscriptionResult(
         redacted_text=redacted_text,
         redaction_count=redaction_count,
-        language=entry.get("language"),
+        language=language,
         duration_ms=0.0,
         is_silent=bool(entry.get("is_silent", False)),
     )

@@ -16,11 +16,12 @@ logger = logging.getLogger("cache.redis")
 _client: redis.Redis | None = None
 _disabled: bool = False
 _circuit_open_until: float = 0.0
+_probe_in_flight: bool = False
 
 
 def create_redis_client() -> redis.Redis | None:
     """Create the process-wide async Redis client once at startup, or disable if URL is empty."""
-    global _client, _disabled, _circuit_open_until
+    global _client, _disabled, _circuit_open_until, _probe_in_flight
     if _client is not None or _disabled:
         raise RuntimeError(
             "create_redis_client() called but Redis is already initialized — "
@@ -31,6 +32,7 @@ def create_redis_client() -> redis.Redis | None:
     if not redis_url:
         _disabled = True
         _circuit_open_until = 0.0
+        _probe_in_flight = False
         logger.info("REDIS_URL is empty — Tier 2 Redis cache disabled")
         return None
 
@@ -49,6 +51,7 @@ def create_redis_client() -> redis.Redis | None:
         socket_timeout=2.0,
     )
     _circuit_open_until = 0.0
+    _probe_in_flight = False
     return _client
 
 
@@ -64,9 +67,10 @@ def get_redis_client() -> redis.Redis | None:
 
 
 async def close_redis_client() -> None:
-    global _client, _disabled, _circuit_open_until
+    global _client, _disabled, _circuit_open_until, _probe_in_flight
     _disabled = False
     _circuit_open_until = 0.0
+    _probe_in_flight = False
     if _client is None:
         return
     client, _client = _client, None
@@ -75,6 +79,17 @@ async def close_redis_client() -> None:
 
 def _is_circuit_open() -> bool:
     return time.monotonic() < _circuit_open_until
+
+
+def _enter_redis_call() -> tuple[bool, bool]:
+    """Return (allowed, is_probe). Only one half-open probe runs after cooldown expiry."""
+    global _probe_in_flight
+    if _circuit_open_until == 0.0:
+        return True, False
+    if _is_circuit_open() or _probe_in_flight:
+        return False, False
+    _probe_in_flight = True
+    return True, True
 
 
 def _trip_circuit() -> None:
@@ -108,8 +123,12 @@ async def ping_redis() -> Literal["up", "down", "disabled"]:
 
 
 async def get(key: str) -> dict[str, Any] | None:
+    global _probe_in_flight
     client = get_redis_client()
-    if client is None or _is_circuit_open():
+    if client is None:
+        return None
+    allowed, is_probe = _enter_redis_call()
+    if not allowed:
         return None
 
     try:
@@ -121,6 +140,9 @@ async def get(key: str) -> dict[str, Any] | None:
         )
         _trip_circuit()
         return None
+    finally:
+        if is_probe:
+            _probe_in_flight = False
 
     if raw is None:
         return None
@@ -138,8 +160,12 @@ async def get(key: str) -> dict[str, Any] | None:
 
 
 async def set(key: str, value: dict[str, Any], ttl_seconds: int | None = None) -> None:
+    global _probe_in_flight
     client = get_redis_client()
-    if client is None or _is_circuit_open():
+    if client is None:
+        return
+    allowed, is_probe = _enter_redis_call()
+    if not allowed:
         return
 
     ttl = ttl_seconds if ttl_seconds is not None else settings.REDIS_TTL_SECONDS
@@ -149,3 +175,6 @@ async def set(key: str, value: dict[str, Any], ttl_seconds: int | None = None) -
     except RedisError:
         logger.warning("redis SET failed for key=%s — entry not cached", key, exc_info=True)
         _trip_circuit()
+    finally:
+        if is_probe:
+            _probe_in_flight = False
