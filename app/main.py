@@ -12,25 +12,23 @@ Run with:
 
 from __future__ import annotations
 
-from app.core.config import settings  
-from app.core._logging import setup_logging 
+from app.core._logging import setup_logging
+from app.core.config import settings
 
 setup_logging(log_level=settings.LOG_LEVEL)
 
 from fastapi import FastAPI  # noqa: E402
 
-#importing the websoct router
 from app.api.websocket import router as websocket_router  # noqa: E402
 from app.core.lifespan import lifespan  # noqa: E402
 
-#good protocol to set it up inside a function.
-#helps during running tests
+
 def create_app() -> FastAPI:
     """
     Builds a fresh FastAPI instance. 
     """
     app = FastAPI(
-        title="Call Audit Pipeline",
+        title="EchoShield",
         version="0.1.0",
         lifespan=lifespan,
     )
