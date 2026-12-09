@@ -24,6 +24,7 @@ def create_pool() -> ProcessPoolExecutor:
         )
 
     worker_count = _resolve_worker_count()
+    model_path = _resolve_model_path(settings.MODEL_NAME)
     # Explicit spawn avoids fork-after-threads deadlocks and remains CUDA-safe.
     mp_context = multiprocessing.get_context("spawn")
 
@@ -40,7 +41,7 @@ def create_pool() -> ProcessPoolExecutor:
         mp_context=mp_context,
         initializer=init_worker,
         initargs=(
-            settings.MODEL_NAME,
+            model_path,
             settings.DEVICE,
             settings.COMPUTE_TYPE,
             settings.LOG_LEVEL,
@@ -98,6 +99,19 @@ def _cgroup_cpu_limit(
     except (OSError, ValueError):
         return None
     return None
+
+
+def _resolve_model_path(model_name: str) -> str:
+    """Resolve/download the model once before spawning workers so N workers skip HF requests."""
+    if Path(model_name).is_dir():
+        return model_name
+    from faster_whisper.utils import download_model
+
+    try:
+        return download_model(model_name, local_files_only=True)
+    except Exception:
+        logger.info("model '%s' not cached locally — downloading once before spawning", model_name)
+        return download_model(model_name)
 
 
 def _resolve_worker_count() -> int:

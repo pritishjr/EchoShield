@@ -36,7 +36,12 @@ def init_worker(
 
         from app.workers import transcribe
 
-        model = WhisperModel(model_name, device=device, compute_type=compute_type)
+        model = WhisperModel(
+            model_name,
+            device=device,
+            compute_type=compute_type,
+            local_files_only=True,
+        )
         transcribe.set_model(model)
     except Exception:
         logger.exception("worker %s: model load failed — exiting", pid)

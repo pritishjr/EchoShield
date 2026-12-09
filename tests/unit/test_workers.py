@@ -155,6 +155,7 @@ def test_create_pool_resets_singleton_if_warmup_fails(monkeypatch) -> None:
 
     monkeypatch.setattr(worker_pool, "_pool", None)
     monkeypatch.setattr(worker_pool, "_resolve_worker_count", lambda: 1)
+    monkeypatch.setattr(worker_pool, "_resolve_model_path", lambda name: name)
     monkeypatch.setattr(worker_pool, "ProcessPoolExecutor", _FakePool)
     monkeypatch.setattr(
         worker_pool, "_warm_up_workers", lambda _p, _n: (_ for _ in ()).throw(RuntimeError("boom"))
@@ -165,3 +166,22 @@ def test_create_pool_resets_singleton_if_warmup_fails(monkeypatch) -> None:
 
     assert shutdown_called is True
     assert worker_pool._pool is None
+
+
+def test_resolve_model_path_prefers_local_cache(monkeypatch, tmp_path) -> None:
+    # Existing local directory short-circuits without touching faster_whisper
+    assert worker_pool._resolve_model_path(str(tmp_path)) == str(tmp_path)
+
+    import faster_whisper.utils as fw_utils
+
+    calls: list[tuple[str, bool]] = []
+
+    def fake_download(name: str, *, local_files_only: bool = False) -> str:
+        calls.append((name, local_files_only))
+        if local_files_only:
+            raise FileNotFoundError("not cached")
+        return "/cached/base"
+
+    monkeypatch.setattr(fw_utils, "download_model", fake_download)
+    assert worker_pool._resolve_model_path("base") == "/cached/base"
+    assert calls == [("base", True), ("base", False)]
