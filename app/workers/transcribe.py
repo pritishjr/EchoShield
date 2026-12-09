@@ -138,9 +138,7 @@ def transcribe_and_redact(
 
     audio_16k = _to_mono_16k(audio, sample_rate)
     threshold = (
-        settings.SILENCE_RMS_THRESHOLD
-        if silence_rms_threshold is None
-        else silence_rms_threshold
+        settings.SILENCE_RMS_THRESHOLD if silence_rms_threshold is None else silence_rms_threshold
     )
     if _is_silent(audio_16k, threshold):
         return TranscriptionResult(

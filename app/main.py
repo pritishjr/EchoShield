@@ -26,7 +26,7 @@ from app.core.lifespan import lifespan  # noqa: E402
 
 def create_app() -> FastAPI:
     """
-    Builds a fresh FastAPI instance. 
+    Builds a fresh FastAPI instance.
     """
     app = FastAPI(
         title="EchoShield",
@@ -36,6 +36,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(websocket_router)
     return app
+
 
 # What `uvicorn app.main:app` actually imports and serves.
 app = create_app()

@@ -162,7 +162,9 @@ async def test_redis_circuit_allows_single_half_open_probe(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_redis_create_client_redacts_password_in_logs(monkeypatch, caplog) -> None:
     await redis_cache.close_redis_client()
-    monkeypatch.setattr(redis_cache.settings, "REDIS_URL", "redis://user:supersecret@localhost:6379/0")
+    monkeypatch.setattr(
+        redis_cache.settings, "REDIS_URL", "redis://user:supersecret@localhost:6379/0"
+    )
     monkeypatch.setattr(redis_cache.redis, "from_url", lambda *_a, **_kw: _FakeRedis())
     try:
         with caplog.at_level(logging.INFO, logger="cache.redis"):

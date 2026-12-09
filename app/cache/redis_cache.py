@@ -142,9 +142,7 @@ async def get(key: str) -> dict[str, Any] | None:
         raw = await client.get(key)
         _reset_circuit()
     except RedisError:
-        logger.warning(
-            "redis GET failed for key=%s — treating as cache miss", key, exc_info=True
-        )
+        logger.warning("redis GET failed for key=%s — treating as cache miss", key, exc_info=True)
         _trip_circuit()
         return None
     finally:
