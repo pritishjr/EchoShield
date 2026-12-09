@@ -1,0 +1,17 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	@blocked path /metrics /metrics/*
+	respond @blocked 403
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	reverse_proxy app:8000 {
+		flush_interval -1
+	}
+}
