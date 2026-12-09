@@ -1,6 +1,12 @@
 # Production overlay for Oracle Cloud Always Free ARM64 VM (up to 4 vCPU / 24 GB RAM).
 # Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
     ports: !reset []
@@ -9,6 +15,7 @@ services:
         required: true
     mem_limit: 8g
     cpus: "3.0"
+    logging: *default-logging
 
   redis:
     ports: !reset []
@@ -24,6 +31,7 @@ services:
       - allkeys-lru
     mem_limit: 768m
     cpus: "0.5"
+    logging: *default-logging
 
   caddy:
     image: caddy:2-alpine
@@ -42,6 +50,7 @@ services:
         condition: service_healthy
     mem_limit: 256m
     cpus: "0.5"
+    logging: *default-logging
     restart: unless-stopped
 
   prometheus:
@@ -60,6 +69,7 @@ services:
       - app
     mem_limit: 512m
     cpus: "0.5"
+    logging: *default-logging
     restart: unless-stopped
 
   grafana:
@@ -79,6 +89,7 @@ services:
       - prometheus
     mem_limit: 512m
     cpus: "0.5"
+    logging: *default-logging
     restart: unless-stopped
 
 volumes:
