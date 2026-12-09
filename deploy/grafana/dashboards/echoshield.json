@@ -23,7 +23,7 @@
       "fieldConfig": { "defaults": { "unit": "percentunit" } },
       "targets": [
         {
-          "expr": "sum(rate(echoshield_chunks_total{source=~\"tier1|tier2\"}[5m])) / clamp_min(sum(rate(echoshield_chunks_total{source!=\"none\"}[5m])), 1e-9)",
+          "expr": "(sum(rate(echoshield_chunks_total{source=~\"tier1|tier2\"}[5m])) or vector(0)) / clamp_min(sum(rate(echoshield_chunks_total{source!=\"none\"}[5m])), 1e-9)",
           "refId": "A"
         }
       ]
@@ -45,7 +45,7 @@
       "fieldConfig": { "defaults": { "unit": "percentunit" } },
       "targets": [
         {
-          "expr": "sum(rate(echoshield_chunks_total{status=\"error\"}[5m])) / clamp_min(sum(rate(echoshield_chunks_total[5m])), 1e-9)",
+          "expr": "(sum(rate(echoshield_chunks_total{status=\"error\"}[5m])) or vector(0)) / clamp_min(sum(rate(echoshield_chunks_total[5m])), 1e-9)",
           "refId": "A"
         }
       ]

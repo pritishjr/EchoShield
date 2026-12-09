@@ -1,7 +1,7 @@
 {$DOMAIN} {
 	encode zstd gzip
 
-	@blocked path /metrics /metrics/*
+	@blocked path /metrics /metrics/* /docs /docs/* /redoc /redoc/* /openapi.json
 	respond @blocked 403
 
 	header {
