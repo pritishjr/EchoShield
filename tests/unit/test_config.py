@@ -10,7 +10,8 @@ from app.core.config import Settings
 def test_settings_defaults_are_cpu_safe() -> None:
     cfg = Settings(_env_file=None)
     assert cfg.PROJECT_NAME == "EchoShield"
-    assert cfg.MODEL_NAME == "tiny"
+    assert cfg.MODEL_NAME == "base"
+    assert cfg.BEAM_SIZE == 2
     assert cfg.DEVICE == "cpu"
     assert cfg.COMPUTE_TYPE == "int8"
     assert cfg.POOL_WORKERS is None
@@ -20,7 +21,8 @@ def test_settings_defaults_are_cpu_safe() -> None:
 
 def test_settings_loads_env_example_and_coerces_blanks() -> None:
     cfg = Settings(_env_file=".env.example")
-    assert cfg.MODEL_NAME == "tiny"
+    assert cfg.MODEL_NAME == "base"
+    assert cfg.BEAM_SIZE == 2
     assert cfg.DEVICE == "cpu"
     assert cfg.COMPUTE_TYPE == "int8"
     assert cfg.POOL_WORKERS is None

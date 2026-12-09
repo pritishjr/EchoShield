@@ -19,11 +19,11 @@ class Settings(BaseSettings):
 
     # Worker pool & Whisper inference
     POOL_WORKERS: int | None = Field(default=None, ge=1, le=16)
-    MODEL_NAME: str = "tiny"
+    MODEL_NAME: str = "base"
     DEVICE: str = "cpu"
     COMPUTE_TYPE: str = "int8"
     WHISPER_LANGUAGE: str | None = None
-    BEAM_SIZE: int = Field(default=1, ge=1, le=10)
+    BEAM_SIZE: int = Field(default=2, ge=1, le=10)
     VAD_FILTER: bool = False
     SAMPLING_RATE: int = 16000
     SILENCE_RMS_THRESHOLD: float = Field(default=0.005, ge=0.0)
