@@ -12,27 +12,6 @@ from app.workers import transcribe
 from app.workers.types import AudioConfig, AudioDecodeError, TranscriptionResult
 
 
-def _make_wav(
-    freq_hz: float = 440.0,
-    sample_rate: int = 16000,
-    amp: float = 0.2,
-    channels: int = 1,
-) -> bytes:
-    t = np.linspace(0.0, 0.25, int(sample_rate * 0.25), endpoint=False, dtype=np.float32)
-    wave = (amp * np.sin(2.0 * np.pi * freq_hz * t)).astype(np.float32)
-    if channels == 2:
-        wave = np.stack([wave, wave], axis=1)
-    buf = io.BytesIO()
-    soundfile.write(buf, wave, sample_rate, format="WAV", subtype="PCM_16")
-    return buf.getvalue()
-
-
-def _make_pcm16(amp: float = 0.2, sample_rate: int = 16000) -> bytes:
-    t = np.linspace(0.0, 0.25, int(sample_rate * 0.25), endpoint=False, dtype=np.float32)
-    samples = (amp * np.sin(2.0 * np.pi * 440.0 * t) * 32767).astype("<i2")
-    return samples.tobytes()
-
-
 class _StubModel:
     def __init__(self, text: str = "My SSN is 123-45-6789", language: str = "en") -> None:
         self.text = text
@@ -51,12 +30,12 @@ class _StubModel:
         return [SimpleNamespace(text=self.text)], SimpleNamespace(language=self.language)
 
 
-def test_transcribe_wav_and_redact_zero_retention() -> None:
+def test_transcribe_wav_and_redact_zero_retention(wav_factory) -> None:
     stub = _StubModel()
     transcribe.set_model(stub)
     try:
         # 48 kHz stereo WAV exercises downmix + resample to 16 kHz (~4000 samples for 0.25s)
-        wav = _make_wav(sample_rate=48000, channels=2)
+        wav = wav_factory(sample_rate=48000, duration_s=0.25, channels=2)
         result = transcribe.transcribe_and_redact(wav, AudioConfig(encoding="wav", language="en"))
     finally:
         transcribe.set_model(None)
@@ -70,16 +49,16 @@ def test_transcribe_wav_and_redact_zero_retention() -> None:
     assert abs(stub.calls[0]["len"] - 4000) <= 2
 
 
-def test_transcribe_pcm16_speech_and_silence_gate() -> None:
+def test_transcribe_pcm16_speech_and_silence_gate(pcm16_factory) -> None:
     stub = _StubModel(text="Call (415)555-2671")
     transcribe.set_model(stub)
     try:
         speech = transcribe.transcribe_and_redact(
-            _make_pcm16(amp=0.2, sample_rate=8000),
+            pcm16_factory(amp=0.2, sample_rate=8000, duration_s=0.25),
             AudioConfig(encoding="pcm16", sample_rate=8000),
         )
         silent = transcribe.transcribe_and_redact(
-            _make_pcm16(amp=0.0),
+            pcm16_factory(amp=0.0, duration_s=0.25),
             AudioConfig(encoding="pcm16", sample_rate=16000),
         )
     finally:

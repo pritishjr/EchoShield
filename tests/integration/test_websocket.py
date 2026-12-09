@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 from pydantic import TypeAdapter
 
 from app.api import websocket as ws_mod
@@ -27,6 +29,11 @@ def test_end_to_end_two_tier_cache_and_redaction(integration_env, wav_factory, m
         assert m1.language == "en"
         assert m1.duration_ms > 0.0
         assert integration_env.model.call_count == 1
+        # Wait briefly for the fire-and-forget Redis write task in the TestClient server loop.
+        for _ in range(50):
+            if integration_env.redis.store:
+                break
+            time.sleep(0.01)
         assert len(integration_env.redis.store) == 1
         assert "123-45-6789" not in next(iter(integration_env.redis.store.values()))
 

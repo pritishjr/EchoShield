@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-import io
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
-import soundfile
 from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
 from starlette.websockets import WebSocketDisconnect
@@ -22,19 +19,6 @@ from app.workers import pool as worker_pool
 from app.workers import transcribe
 
 _message_adapter = TypeAdapter(AudioStreamMessage)
-
-
-def _make_wav(amp: float = 0.2, sample_rate: int = 16000) -> bytes:
-    t = np.linspace(0.0, 0.2, int(sample_rate * 0.2), endpoint=False, dtype=np.float32)
-    wave = (amp * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
-    buf = io.BytesIO()
-    soundfile.write(buf, wave, sample_rate, format="WAV", subtype="PCM_16")
-    return buf.getvalue()
-
-
-def _make_pcm16(amp: float = 0.2, sample_rate: int = 16000) -> bytes:
-    t = np.linspace(0.0, 0.2, int(sample_rate * 0.2), endpoint=False, dtype=np.float32)
-    return (amp * np.sin(2.0 * np.pi * 440.0 * t) * 32767).astype("<i2").tobytes()
 
 
 class _StubModel:
@@ -113,7 +97,7 @@ def test_healthz_readyz_and_metrics(api_client, monkeypatch) -> None:
     assert "echoshield_active_connections" in m.text
 
 
-def test_websocket_auth_and_query_validation(api_client, monkeypatch) -> None:
+def test_websocket_auth_and_query_validation(api_client, wav_factory, monkeypatch) -> None:
     client, _redis_state, _executor = api_client
     monkeypatch.setattr(ws_mod.settings, "API_KEY", "top-secret-key")
     unauth_before = WS_REJECTIONS_TOTAL.labels(reason="unauthorized")._value.get()
@@ -158,7 +142,7 @@ def test_websocket_auth_and_query_validation(api_client, monkeypatch) -> None:
         "/ws/audio?encoding=wav&language=en",
         headers={"X-API-Key": "   ", "Authorization": "Bearer top-secret-key"},
     ) as ws:
-        ws.send_bytes(_make_wav())
+        ws.send_bytes(wav_factory())
         msg = _message_adapter.validate_python(ws.receive_json())
         assert msg.type == "transcript"
         assert msg.seq == 1
@@ -170,7 +154,9 @@ def test_websocket_auth_and_query_validation(api_client, monkeypatch) -> None:
     assert REDACTIONS_TOTAL._value.get() == redactions_before + 1
 
 
-def test_websocket_pcm16_silence_errors_size_and_rate_limit(api_client, monkeypatch) -> None:
+def test_websocket_pcm16_silence_errors_size_and_rate_limit(
+    api_client, pcm16_factory, monkeypatch
+) -> None:
     client, _redis_state, _executor = api_client
     monkeypatch.setattr(ws_mod.settings, "API_KEY", None)
     monkeypatch.setattr(ws_mod.settings, "MAX_CHUNK_BYTES", 50_000)
@@ -178,12 +164,12 @@ def test_websocket_pcm16_silence_errors_size_and_rate_limit(api_client, monkeypa
 
     with client.websocket_connect("/ws/audio?encoding=pcm16&sample_rate=16000") as ws:
         # 1. Valid PCM16 speech
-        ws.send_bytes(_make_pcm16(amp=0.2))
+        ws.send_bytes(pcm16_factory(amp=0.2))
         m1 = _message_adapter.validate_python(ws.receive_json())
         assert m1.type == "transcript" and m1.seq == 1 and m1.is_silent is False
 
         # 2. Silent PCM16
-        ws.send_bytes(_make_pcm16(amp=0.0))
+        ws.send_bytes(pcm16_factory(amp=0.0))
         m2 = _message_adapter.validate_python(ws.receive_json())
         assert m2.type == "transcript" and m2.seq == 2 and m2.is_silent is True
 
@@ -203,7 +189,7 @@ def test_websocket_pcm16_silence_errors_size_and_rate_limit(api_client, monkeypa
         assert m5.type == "error" and m5.seq == 5 and m5.code == "invalid_audio"
 
         # 6. 6th frame within 60s hits rate limit (5/min)
-        ws.send_bytes(_make_pcm16(amp=0.2))
+        ws.send_bytes(pcm16_factory(amp=0.2))
         m6 = _message_adapter.validate_python(ws.receive_json())
         assert m6.type == "error" and m6.seq == 6 and m6.code == "rate_limited"
 

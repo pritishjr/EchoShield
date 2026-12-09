@@ -25,11 +25,14 @@ def make_wav_bytes(
     sample_rate: int = 16000,
     duration_s: float = 0.2,
     freq_hz: float = 440.0,
+    channels: int = 1,
 ) -> bytes:
     t = np.linspace(
         0.0, duration_s, int(sample_rate * duration_s), endpoint=False, dtype=np.float32
     )
     wave = (amp * np.sin(2.0 * np.pi * freq_hz * t)).astype(np.float32)
+    if channels == 2:
+        wave = np.stack([wave, wave], axis=1)
     buf = io.BytesIO()
     soundfile.write(buf, wave, sample_rate, format="WAV", subtype="PCM_16")
     return buf.getvalue()
