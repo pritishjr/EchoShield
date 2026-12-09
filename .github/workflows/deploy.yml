@@ -1,0 +1,69 @@
+name: Deploy OCI
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check OCI secrets configured
+        id: check
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+        run: |
+          if [ -z "$OCI_HOST" ] || [ -z "$OCI_USER" ] || [ -z "$OCI_SSH_KEY" ]; then
+            echo "OCI deploy secrets not configured yet — skipping deploy"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure SSH
+        if: steps.check.outputs.configured == 'true'
+        env:
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$OCI_SSH_KEY" > ~/.ssh/oci_deploy
+          chmod 600 ~/.ssh/oci_deploy
+          ssh-keyscan -H "$OCI_HOST" >> ~/.ssh/known_hosts
+
+      - name: Pull and rebuild on OCI VM
+        if: steps.check.outputs.configured == 'true'
+        env:
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_APP_DIR: ${{ secrets.OCI_APP_DIR }}
+        run: |
+          ssh -i ~/.ssh/oci_deploy "$OCI_USER@$OCI_HOST" bash -s -- "${OCI_APP_DIR:-}" <<'EOF'
+          set -euo pipefail
+          cd "${1:-$HOME/EchoShield}"
+          git pull --ff-only origin main
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+          for i in $(seq 1 30); do
+            if docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T app \
+              python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=2)"; then
+              echo "Deploy healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Healthcheck failed after deploy" >&2
+          exit 1
+          EOF
