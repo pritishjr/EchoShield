@@ -49,3 +49,11 @@ def test_generic_api_key_lookahead_stays_within_token() -> None:
     res = redact_text("abcdefghijklmnopqrstuvwxyz Upper1")
     assert res.count == 0
     assert len(RULESET_VERSION) == 8
+
+
+def test_redact_spoken_emails_from_asr() -> None:
+    res = redact_text(
+        "My email is Alice, at example.com or bob at mail dot acme dot org, meet me at 5pm."
+    )
+    assert res.text == "My email is [REDACTED_EMAIL] or [REDACTED_EMAIL], meet me at 5pm."
+    assert res.count == 2

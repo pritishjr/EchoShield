@@ -11,6 +11,13 @@ class RedactionResult(NamedTuple):
 
 
 EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+# shortcut: matches "<word> at <domain>.<tld>" for ASR transcripts ("Alice at example.com");
+# phrases like "look at example.com" also redact — upgrade to NER if false positives matter.
+SPOKEN_EMAIL_PATTERN = re.compile(
+    r"\b[A-Za-z0-9._%+-]+,?\s+at\s+[A-Za-z0-9-]+"
+    r"(?:(?:\s+dot\s+|\.)[A-Za-z0-9-]+)*(?:\s+dot\s+|\.)[A-Za-z]{2,}\b",
+    re.IGNORECASE,
+)
 API_KEY_PREFIXED_PATTERN = re.compile(
     r"\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
     r"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[0-9A-Za-z-]{10,})\b"
@@ -47,6 +54,7 @@ def _compute_ruleset_version() -> str:
         p.pattern
         for p in (
             EMAIL_PATTERN,
+            SPOKEN_EMAIL_PATTERN,
             API_KEY_PREFIXED_PATTERN,
             API_KEY_GENERIC_PATTERN,
             CC_CANDIDATE_PATTERN,
@@ -68,6 +76,9 @@ def redact_text(text: str) -> RedactionResult:
     total = 0
 
     text, n = EMAIL_PATTERN.subn("[REDACTED_EMAIL]", text)
+    total += n
+
+    text, n = SPOKEN_EMAIL_PATTERN.subn("[REDACTED_EMAIL]", text)
     total += n
 
     text, n = API_KEY_PREFIXED_PATTERN.subn("[REDACTED_API]", text)
