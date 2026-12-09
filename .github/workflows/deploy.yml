@@ -15,7 +15,8 @@ jobs:
   deploy:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
+      (github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Check OCI secrets configured
@@ -51,7 +52,7 @@ jobs:
           OCI_HOST: ${{ secrets.OCI_HOST }}
           OCI_APP_DIR: ${{ secrets.OCI_APP_DIR }}
         run: |
-          ssh -i ~/.ssh/oci_deploy "$OCI_USER@$OCI_HOST" bash -s -- "${OCI_APP_DIR:-}" <<'EOF'
+          ssh -o BatchMode=yes -o ConnectTimeout=10 -i ~/.ssh/oci_deploy "$OCI_USER@$OCI_HOST" bash -s -- "${OCI_APP_DIR:-}" <<'EOF'
           set -euo pipefail
           cd "${1:-$HOME/EchoShield}"
           git pull --ff-only origin main

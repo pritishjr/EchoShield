@@ -31,3 +31,6 @@ jobs:
 
       - name: Run test suite
         run: uv run pytest -v
+
+      - name: Smoke-test pipeline profiler
+        run: uv run python scripts/profile_pipeline.py --mode stub --chunks 4 --unique 2
