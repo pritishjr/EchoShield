@@ -4,24 +4,55 @@ This guide deploys EchoShield with automatic Let's Encrypt TLS (`wss://`), priva
 
 ---
 
-## 1. Stay Strictly Inside Always Free Limits ($0)
+## 1. Create the Always Free ARM64 Instance ($0)
 
-When creating the instance in the OCI Console, confirm every item shows the **Always Free-eligible** badge:
+### 1a. Generate an SSH key on your local machine
 
-- **Shape:** `VM.Standard.A1.Flex` (Ampere ARM64) — up to **4 OCPUs** and **24 GB RAM** total across your tenancy.
-- **Image:** Ubuntu 22.04 or 24.04 Minimal/Standard (`aarch64`).
-- **Boot Volume:** Keep at default `47 GB` (Always Free allows up to `200 GB` total block storage).
-- **Network:** Assign a public IPv4 address. Outbound egress includes `10 TB/month` free.
-- **Safety guardrail:** In OCI Billing → **Budgets**, create a `$1` monthly budget alert so you are notified immediately if anything outside Always Free is ever created.
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/oci_echoshield -C "echoshield-oci"
+cat ~/.ssh/oci_echoshield.pub
+```
+
+Copy the printed `ssh-ed25519 ...` line — you will paste it into OCI in Step 1b.
+
+### 1b. Create the VM in the OCI Console
+
+Sign in at `https://cloud.oracle.com` and make sure the top-right region selector is set to your **Home Region** (Always Free `VM.Standard.A1.Flex` is free only in your Home Region).
+
+1. Open the top-left menu (`☰`) → **Compute** → **Instances** → click **Create instance**.
+2. **Name:** `echoshield` (keep the default compartment).
+3. **Placement:** Keep the default Availability Domain (`AD-1`).
+4. **Image and shape** → click **Edit**:
+   - **Image** → click **Change image** → select **Canonical Ubuntu** → **Canonical Ubuntu 24.04** (or `22.04`) → **Select image**. *(Do not pick Oracle Linux; `bootstrap-oci.sh` targets Ubuntu.)*
+   - **Shape** → click **Change shape** → select **Ampere** → check **`VM.Standard.A1.Flex`** and verify it shows the **Always Free-eligible** badge.
+   - Set **Number of OCPUs** to `4` and **Amount of memory (GB)** to `24` (Always Free covers up to 4 OCPUs + 24 GB RAM total across your tenancy) → **Select shape**.
+5. **Networking (Primary VNIC)** → click **Edit**:
+   - Choose **Create new virtual cloud network** and **Create new public subnet** (or select an existing public subnet).
+   - Ensure **Assign a public IPv4 address** is selected.
+6. **Add SSH keys:**
+   - Choose **Paste public keys** and paste your `oci_echoshield.pub` line from Step 1a.
+7. **Boot volume:** Leave the default (`47 GB` — Always Free includes up to `200 GB` total block storage).
+8. Click **Create**. Wait ~1 minute until the status turns **Running**, then copy the **Public IP address** under **Instance access**.
+
+> **If you see *"Out of capacity for shape VM.Standard.A1.Flex"*:**
+> 1. Click **Edit** on **Placement** and try another Availability Domain (`AD-2` or `AD-3`, if available in your region).
+> 2. Or lower the shape to **`2 OCPUs` / `12 GB RAM`** (still plenty for EchoShield) and retry — ARM free capacity fluctuates by region/hour.
+
+### 1c. Set a $1 Billing Alert (Safety Guardrail)
+
+1. Open `☰` → **Billing & Cost Management** → **Budgets** → **Create Budget**.
+2. Target your root compartment, set **Monthly Budget Amount** to `1` ($1), add an alert at `100%` of actual spend, and enter your email.
 
 ---
 
 ## 2. Open Only Ports 22, 80, and 443 in OCI VCN
 
-In OCI Console → **Networking → Virtual Cloud Networks → <your VCN> → Security Lists → Default Security List → Ingress Rules**, ensure ONLY these rules exist:
+1. On your `echoshield` instance page, under **Primary VNIC**, click your **Subnet** name.
+2. Under **Security Lists**, click **Default Security List for ...**.
+3. Click **Add Ingress Rules** and add these rules (port `22` is usually already present):
 
-| Source CIDR | Protocol | Destination Port | Purpose |
-|-------------|----------|------------------|---------|
+| Source CIDR | IP Protocol | Destination Port Range | Description |
+|-------------|-------------|------------------------|-------------|
 | `0.0.0.0/0` (or your IP) | TCP | `22` | SSH |
 | `0.0.0.0/0` | TCP | `80` | Caddy Let's Encrypt HTTP-01 challenge + HTTPS redirect |
 | `0.0.0.0/0` | TCP | `443` | Caddy HTTPS / WSS |
@@ -35,10 +66,10 @@ Do **not** open `8000`, `6379`, `9090`, or `3000`.
 
 Pick either $0 option:
 
-- **DuckDNS (recommended):** Create a free subdomain at `https://www.duckdns.org` (e.g. `echoshield.duckdns.org`) and point it to your OCI VM's public IPv4.
+- **DuckDNS (recommended):** Create a free subdomain at `https://www.duckdns.org` (e.g. `echoshield.duckdns.org`) and set its IP to your VM's public IPv4.
 - **sslip.io (zero signup):** Use `<ip-with-dashes>.sslip.io` (e.g. `129-146-10-20.sslip.io`).
 
-Verify DNS resolves before starting Caddy:
+Verify DNS resolves to your VM IP before starting Caddy:
 
 ```bash
 dig +short echoshield.duckdns.org
@@ -48,16 +79,18 @@ dig +short echoshield.duckdns.org
 
 ## 4. Bootstrap the VM and Launch
 
-SSH into your VM and clone the repo:
+SSH into the VM and run the bootstrap script:
 
 ```bash
-ssh ubuntu@<OCI_PUBLIC_IP>
+ssh -i ~/.ssh/oci_echoshield ubuntu@<OCI_PUBLIC_IP>
 git clone https://github.com/<your-user>/EchoShield.git ~/EchoShield
 cd ~/EchoShield
 sudo bash deploy/bootstrap-oci.sh echoshield.duckdns.org
 ```
 
-Log out and back in so the `docker` group takes effect, then launch:
+Before closing your current terminal, open a second terminal and verify SSH login still works (`ssh -i ~/.ssh/oci_echoshield ubuntu@<OCI_PUBLIC_IP>`). Logging back in also activates the `docker` group.
+
+Then start the production stack:
 
 ```bash
 cd ~/EchoShield
@@ -65,7 +98,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
 ```
 
-First startup downloads the `faster-whisper` `tiny` model (~75 MB) into the `whisper-model-cache` Docker volume; subsequent rebuilds reuse it immediately.
+First startup downloads the `faster-whisper` `base` model (~145 MB) once into the `whisper-model-cache` Docker volume; all subsequent restarts and rebuilds load directly from disk offline.
 
 ---
 
@@ -76,12 +109,12 @@ First startup downloads the `faster-whisper` `tiny` model (~75 MB) into the `whi
 curl -fsS https://echoshield.duckdns.org/healthz
 curl -fsS https://echoshield.duckdns.org/readyz
 
-# Verify internal routes are blocked publicly (must return 403)
+# Verify internal routes are blocked publicly (both must return 403)
 curl -s -o /dev/null -w "%{http_code}\n" https://echoshield.duckdns.org/metrics
 curl -s -o /dev/null -w "%{http_code}\n" https://echoshield.duckdns.org/docs
 ```
 
-Read your generated `API_KEY` from `~/EchoShield/.env` on the VM and test a live `wss://` chunk from your laptop:
+Read your generated `API_KEY` from `~/EchoShield/.env` on the VM (`grep '^API_KEY=' ~/EchoShield/.env`) and test a live `wss://` chunk from your local repo:
 
 ```bash
 uv run python - <<'EOF'
@@ -111,10 +144,10 @@ Expected response: `{"type": "transcript", "seq": 1, "redacted_text": "", "redac
 Prometheus (`127.0.0.1:9090`) and Grafana (`127.0.0.1:3000`) are never exposed publicly. Open a local tunnel whenever you want to inspect metrics:
 
 ```bash
-ssh -N -L 3000:127.0.0.1:3000 ubuntu@<OCI_PUBLIC_IP>
+ssh -i ~/.ssh/oci_echoshield -N -L 3000:127.0.0.1:3000 ubuntu@<OCI_PUBLIC_IP>
 ```
 
-Then open `http://localhost:3000` in your browser using `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` from `~/EchoShield/.env`. The **EchoShield Overview** dashboard is pre-provisioned automatically.
+Open `http://localhost:3000` in your browser using `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` from `~/EchoShield/.env`. The **EchoShield Overview** dashboard is pre-provisioned automatically.
 
 ---
 
@@ -126,7 +159,7 @@ In GitHub → **Repository Settings → Secrets and variables → Actions**, add
 |--------|-------|
 | `OCI_HOST` | OCI VM public IPv4 (or domain) |
 | `OCI_USER` | `ubuntu` |
-| `OCI_SSH_KEY` | Dedicated private SSH key whose public key is in `~/.ssh/authorized_keys` on the VM |
+| `OCI_SSH_KEY` | Contents of `~/.ssh/oci_echoshield` (or a dedicated deploy key whose `.pub` is in `~/.ssh/authorized_keys` on the VM) |
 | `OCI_APP_DIR` | Optional (defaults to `$HOME/EchoShield`) |
 
 Once set, every passing `CI` run on a `push` to `main` automatically pulls and rebuilds the stack on OCI and verifies `/healthz`.
