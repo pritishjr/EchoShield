@@ -207,3 +207,16 @@ def test_websocket_max_connections_rejected(api_client, monkeypatch) -> None:
             with client.websocket_connect("/ws/audio"):
                 pass
     assert ws_mod._active_connections == 0
+
+
+def test_websocket_idle_timeout_closes_and_releases_slot(api_client, monkeypatch) -> None:
+    client, _redis_state, _executor = api_client
+    monkeypatch.setattr(ws_mod.settings, "API_KEY", None)
+    monkeypatch.setattr(ws_mod.settings, "WS_IDLE_TIMEOUT_SECONDS", 0.05)
+
+    with client.websocket_connect("/ws/audio") as ws:
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            ws.receive_json()
+        assert exc_info.value.code == 1000
+
+    assert ws_mod._active_connections == 0

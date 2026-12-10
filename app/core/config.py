@@ -14,7 +14,6 @@ class Settings(BaseSettings):
     )
 
     PROJECT_NAME: str = "EchoShield"
-    DEBUG: bool = False
     LOG_LEVEL: str = "INFO"
 
     # Worker pool & Whisper inference
@@ -42,6 +41,7 @@ class Settings(BaseSettings):
     RATE_LIMIT_CHUNKS_PER_MINUTE: int = Field(default=120, ge=1)
     MAX_INFLIGHT_POOL_TASKS: int | None = Field(default=None, ge=1)
     CHUNK_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0)
+    WS_IDLE_TIMEOUT_SECONDS: float = Field(default=300.0, gt=0)
 
     @field_validator(
         "POOL_WORKERS",

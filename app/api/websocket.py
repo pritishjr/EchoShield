@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 import re
@@ -111,8 +112,15 @@ async def audio_websocket_stream(websocket: WebSocket) -> None:
 
         while True:
             try:
-                audio_bytes = await websocket.receive_bytes()
+                audio_bytes = await asyncio.wait_for(
+                    websocket.receive_bytes(),
+                    timeout=settings.WS_IDLE_TIMEOUT_SECONDS,
+                )
                 is_binary = True
+            except TimeoutError:
+                logger.info("closing idle websocket after %.1fs", settings.WS_IDLE_TIMEOUT_SECONDS)
+                await websocket.close(code=1000, reason="idle timeout")
+                break
             except KeyError:
                 audio_bytes = b""
                 is_binary = False

@@ -29,10 +29,6 @@ def set_model(model: Any) -> None:
     _model = model
 
 
-def get_model() -> Any:
-    return _model
-
-
 def _decode_wav(audio_bytes: bytes) -> tuple[Any, int]:
     import soundfile
 

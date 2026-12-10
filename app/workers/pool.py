@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import multiprocessing
 import os
+import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -125,10 +126,15 @@ def _resolve_worker_count() -> int:
 
 
 def _warm_up_workers(pool: ProcessPoolExecutor, worker_count: int) -> None:
-    futures = [pool.submit(_noop) for _ in range(worker_count)]
-    for future in futures:
-        future.result()
+    seen_pids: set[int] = set()
+    for _ in range(5):
+        futures = [pool.submit(_noop) for _ in range(worker_count)]
+        seen_pids.update(future.result() for future in futures)
+        if len(seen_pids) >= worker_count:
+            break
 
 
-def _noop() -> None:
-    return None
+def _noop() -> int:
+    # Short pause lets idle sibling workers claim concurrent warm-up tasks.
+    time.sleep(0.1)
+    return os.getpid()

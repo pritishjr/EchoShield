@@ -55,12 +55,12 @@ def create_redis_client() -> redis.Redis | None:
     return _client
 
 
-def get_redis_client() -> redis.Redis | None:
+def _get_redis_client() -> redis.Redis | None:
     if _disabled:
         return None
     if _client is None:
         raise RuntimeError(
-            "get_redis_client() called before create_redis_client() — "
+            "_get_redis_client() called before create_redis_client() — "
             "has app startup finished running?"
         )
     return _client
@@ -111,7 +111,7 @@ def _reset_circuit() -> None:
 async def ping_redis() -> Literal["up", "down", "disabled"]:
     """Readiness probe respecting the cooldown circuit breaker to avoid hammering dead Redis."""
     global _probe_in_flight
-    client = get_redis_client()
+    client = _get_redis_client()
     if client is None:
         return "disabled"
     allowed, is_probe = _enter_redis_call()
@@ -131,7 +131,7 @@ async def ping_redis() -> Literal["up", "down", "disabled"]:
 
 async def get(key: str) -> dict[str, Any] | None:
     global _probe_in_flight
-    client = get_redis_client()
+    client = _get_redis_client()
     if client is None:
         return None
     allowed, is_probe = _enter_redis_call()
@@ -166,7 +166,7 @@ async def get(key: str) -> dict[str, Any] | None:
 
 async def set(key: str, value: dict[str, Any], ttl_seconds: int | None = None) -> None:
     global _probe_in_flight
-    client = get_redis_client()
+    client = _get_redis_client()
     if client is None:
         return
     allowed, is_probe = _enter_redis_call()

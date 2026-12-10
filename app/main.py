@@ -29,7 +29,7 @@ def create_app() -> FastAPI:
     Builds a fresh FastAPI instance.
     """
     app = FastAPI(
-        title="EchoShield",
+        title=settings.PROJECT_NAME,
         version="0.1.0",
         lifespan=lifespan,
     )
