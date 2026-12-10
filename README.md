@@ -7,7 +7,7 @@ Async, multi-core real-time audio transcription and zero-retention PII-redaction
 - **Single event-loop process (`uvicorn`)** handles WebSocket framing, auth, rate limiting, and cache lookups while offloading CPU-bound Whisper inference to a spawned, cgroup-aware `ProcessPoolExecutor`.
 - **Zero-retention PII boundary:** Raw Whisper transcripts are redacted immediately inside the worker (`SSN`, Luhn-validated credit cards, email, phone, and API keys) and discarded before crossing IPC or entering any cache.
 - **Two-tier cache:** In-process O(1) LRU+TTL `LocalCache` (Tier 1) backed by fail-open async Redis with a half-open circuit breaker (Tier 2). Cache keys automatically include encoding, sample rate, language, model, compute type, and a SHA-256 redaction ruleset hash.
-- **Observability & $0 hosting:** Exposes `/healthz`, `/readyz`, and Prometheus `/metrics`, with a production Docker Compose overlay (`docker-compose.prod.yml`) adding Caddy auto-TLS and localhost-only Prometheus + Grafana for Oracle Cloud Always Free ARM64.
+- **Observability & $0 hosting:** Exposes `/healthz`, `/readyz`, and Prometheus `/metrics`, with a production Docker Compose overlay (`docker-compose.prod.yml`) adding Caddy auto-TLS and localhost-only Prometheus + Grafana.
 
 
 ## Quick Start
