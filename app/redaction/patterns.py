@@ -18,6 +18,12 @@ SPOKEN_EMAIL_PATTERN = re.compile(
     r"(?:(?:\s+dot\s+|\.)[A-Za-z0-9-]+)*(?:\s+dot\s+|\.)[A-Za-z]{2,}\b",
     re.IGNORECASE,
 )
+# shortcut: matches glued ASR emails like "Pritishatgmail.com" for common providers only;
+# custom domains without spaces around "at" won't match — upgrade to NER if needed.
+GLUED_SPOKEN_EMAIL_PATTERN = re.compile(
+    r"\b[A-Za-z0-9._%+-]+at(?:(?:gmail|yahoo|outlook|hotmail|icloud|protonmail|live)\.com|proton\.me)\b",
+    re.IGNORECASE,
+)
 API_KEY_PREFIXED_PATTERN = re.compile(
     r"\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
     r"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[0-9A-Za-z-]{10,})\b"
@@ -34,6 +40,13 @@ SSN_PATTERN = re.compile(
 )
 PHONE_PATTERN = re.compile(
     r"(?<![\w-])(?:\+?\d{1,3}[-.\s]?)?(?:\(\d{3}\)[-.\s]?|\d{3}[-.\s])\d{3}[-.\s]\d{4}(?![\w-])"
+)
+# shortcut: bare 10-digit numbers only redact near phone keywords to skip order/account IDs;
+# unformatted phone numbers stated without context won't match — upgrade to NER if needed.
+CONTEXTUAL_PHONE_PATTERN = re.compile(
+    r"(\b(?:phone|mobile|cell|tel|telephone|call|whatsapp|text|reach)\b[^\d+\n]{0,20})"
+    r"(?<![\w-])(?:\+?\d{1,3}[-.\s]?)?\d{10}(?![\w-])",
+    re.IGNORECASE,
 )
 
 
@@ -55,11 +68,13 @@ def _compute_ruleset_version() -> str:
         for p in (
             EMAIL_PATTERN,
             SPOKEN_EMAIL_PATTERN,
+            GLUED_SPOKEN_EMAIL_PATTERN,
             API_KEY_PREFIXED_PATTERN,
             API_KEY_GENERIC_PATTERN,
             CC_CANDIDATE_PATTERN,
             SSN_PATTERN,
             PHONE_PATTERN,
+            CONTEXTUAL_PHONE_PATTERN,
         )
     )
     return hashlib.sha256(spec.encode("utf-8")).hexdigest()[:8]
@@ -79,6 +94,9 @@ def redact_text(text: str) -> RedactionResult:
     total += n
 
     text, n = SPOKEN_EMAIL_PATTERN.subn("[REDACTED_EMAIL]", text)
+    total += n
+
+    text, n = GLUED_SPOKEN_EMAIL_PATTERN.subn("[REDACTED_EMAIL]", text)
     total += n
 
     text, n = API_KEY_PREFIXED_PATTERN.subn("[REDACTED_API]", text)
@@ -105,6 +123,9 @@ def redact_text(text: str) -> RedactionResult:
     total += n
 
     text, n = PHONE_PATTERN.subn("[REDACTED_PHONE]", text)
+    total += n
+
+    text, n = CONTEXTUAL_PHONE_PATTERN.subn(r"\1[REDACTED_PHONE]", text)
     total += n
 
     return RedactionResult(text=text, count=total)

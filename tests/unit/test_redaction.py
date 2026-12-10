@@ -53,7 +53,23 @@ def test_generic_api_key_lookahead_stays_within_token() -> None:
 
 def test_redact_spoken_emails_from_asr() -> None:
     res = redact_text(
-        "My email is Alice, at example.com or bob at mail dot acme dot org, meet me at 5pm."
+        "My email is Alice, at example.com or bob at mail dot acme dot org, "
+        "or Pritishatgmail.com and alice_99atproton.me, meet me at 5pm."
     )
-    assert res.text == "My email is [REDACTED_EMAIL] or [REDACTED_EMAIL], meet me at 5pm."
+    assert (
+        res.text == "My email is [REDACTED_EMAIL] or [REDACTED_EMAIL], "
+        "or [REDACTED_EMAIL] and [REDACTED_EMAIL], meet me at 5pm."
+    )
+    assert res.count == 4
+
+
+def test_redact_contextual_bare_phone_skips_order_ids() -> None:
+    res = redact_text(
+        "My phone number is 0123456789, call me at +91 9876543210, "
+        "not order number 1234567890 or phone ID-0123456789."
+    )
+    assert (
+        res.text == "My phone number is [REDACTED_PHONE], call me at [REDACTED_PHONE], "
+        "not order number 1234567890 or phone ID-0123456789."
+    )
     assert res.count == 2
