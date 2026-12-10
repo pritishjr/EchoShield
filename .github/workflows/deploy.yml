@@ -59,7 +59,7 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
           for i in $(seq 1 30); do
             if docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T app \
-              python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=2)"; then
+              python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=2)"; then
               echo "Deploy healthy"
               exit 0
             fi

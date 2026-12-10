@@ -48,6 +48,7 @@ echo "==> [2/5] Configuring firewall (ports 22, 80, 443 only via UFW)"
 # Let UFW be the single host firewall on OCI Ubuntu instead of colliding with netfilter-persistent.
 systemctl disable --now netfilter-persistent 2>/dev/null || true
 iptables -D INPUT -j REJECT --reject-with icmp-host-prohibited 2>/dev/null || true
+iptables -D FORWARD -j REJECT --reject-with icmp-host-prohibited 2>/dev/null || true
 
 ufw default deny incoming
 ufw default allow outgoing
@@ -111,6 +112,7 @@ MAX_CONNECTIONS=20
 RATE_LIMIT_CHUNKS_PER_MINUTE=120
 MAX_INFLIGHT_POOL_TASKS=
 CHUNK_TIMEOUT_SECONDS=30
+WS_IDLE_TIMEOUT_SECONDS=300
 LOG_LEVEL=INFO
 
 DOMAIN=${DOMAIN_VAL}
