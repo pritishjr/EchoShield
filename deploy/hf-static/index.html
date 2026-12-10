@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EchoShield — Real-Time Audio PII Redaction</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --panel-2: #192233;
+      --border: #273248;
+      --text: #e6edf7;
+      --muted: #93a4bd;
+      --accent: #60a5fa;
+      --accent-strong: #3b82f6;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --redact-bg: rgba(248, 113, 113, 0.16);
+      --redact-border: rgba(248, 113, 113, 0.45);
+      --redact-text: #fca5a5;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: radial-gradient(circle at top, #131c2e 0%, var(--bg) 60%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 28px 18px 48px;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 22px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.45rem;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .subtitle {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      font-size: 0.85rem;
+      font-weight: 500;
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.connected { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .dot.connecting { background: var(--warn); }
+    .dot.error { background: var(--danger); }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+
+    .card-title {
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 12px;
+      font-weight: 600;
+    }
+
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    input[type="text"], select {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.92rem;
+      outline: none;
+    }
+    input[type="text"] {
+      flex: 1 1 320px;
+      font-family: var(--mono);
+    }
+    input[type="text"]:focus, select:focus {
+      border-color: var(--accent);
+    }
+
+    button {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    button.primary {
+      background: var(--accent-strong);
+      border-color: var(--accent-strong);
+      color: #fff;
+    }
+    button.primary:hover:not(:disabled) { background: #2563eb; }
+
+    button.record {
+      background: rgba(248, 113, 113, 0.14);
+      border-color: rgba(248, 113, 113, 0.5);
+      color: #fecaca;
+    }
+    button.record.recording {
+      background: #dc2626;
+      border-color: #ef4444;
+      color: #fff;
+    }
+
+    .hint {
+      margin-top: 10px;
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+    .hint code {
+      font-family: var(--mono);
+      background: var(--panel-2);
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #cbd5e1;
+    }
+
+    .sample-box {
+      background: var(--panel-2);
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-top: 12px;
+      font-size: 0.86rem;
+      color: #cbd5e1;
+    }
+
+    .dropzone {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .dropzone input[type="file"] {
+      font-size: 0.85rem;
+      color: var(--muted);
+      max-width: 240px;
+    }
+
+    .results {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .empty-state {
+      color: var(--muted);
+      font-size: 0.92rem;
+      padding: 12px 0;
+      text-align: center;
+    }
+
+    .result-item {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+
+    .result-meta {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 0.78rem;
+      font-family: var(--mono);
+      color: var(--muted);
+    }
+
+    .badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(96, 165, 250, 0.14);
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      color: #bfdbfe;
+    }
+    .badge.ok {
+      background: rgba(52, 211, 153, 0.14);
+      border-color: rgba(52, 211, 153, 0.35);
+      color: #a7f3d0;
+    }
+    .badge.warn {
+      background: rgba(251, 191, 36, 0.14);
+      border-color: rgba(251, 191, 36, 0.35);
+      color: #fde68a;
+    }
+    .badge.err {
+      background: var(--redact-bg);
+      border-color: var(--redact-border);
+      color: var(--redact-text);
+    }
+
+    .transcript {
+      font-size: 1.05rem;
+      line-height: 1.65;
+      word-break: break-word;
+    }
+
+    .redacted-token {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.85em;
+      font-weight: 700;
+      padding: 1px 6px;
+      margin: 0 2px;
+      border-radius: 5px;
+      background: var(--redact-bg);
+      border: 1px solid var(--redact-border);
+      color: var(--redact-text);
+    }
+
+    details {
+      margin-top: 8px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    summary { cursor: pointer; }
+    pre {
+      margin: 6px 0 0;
+      padding: 10px;
+      border-radius: 6px;
+      background: #0b0f17;
+      overflow-x: auto;
+      font-family: var(--mono);
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>🛡️ EchoShield Live Client</h1>
+        <p class="subtitle">Real-time Whisper transcription with zero-retention PII redaction over WebSockets</p>
+      </div>
+      <div class="status-pill">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">Disconnected</span>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2 class="card-title">1. Backend Connection</h2>
+      <div class="row">
+        <input
+          id="backendUrl"
+          type="text"
+          value="http://127.0.0.1:8000"
+          placeholder="https://xxxx.trycloudflare.com or http://127.0.0.1:8000"
+          aria-label="Backend URL"
+        />
+        <select id="languageSelect" aria-label="Language">
+          <option value="en" selected>Language: en</option>
+          <option value="">Auto-detect</option>
+          <option value="es">es</option>
+          <option value="fr">fr</option>
+          <option value="de">de</option>
+          <option value="hi">hi</option>
+        </select>
+        <button id="connectBtn" class="primary">Connect</button>
+      </div>
+      <p class="hint">
+        Run locally on Mac: <code>REDIS_URL="" API_KEY="" make run</code> and expose via
+        <code>cloudflared tunnel --url http://127.0.0.1:8000</code>, then paste the <code>https://...trycloudflare.com</code> URL above.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">2. Send Audio Chunk</h2>
+      <div class="row">
+        <button id="recordBtn" class="record" disabled>● Start Recording</button>
+        <span id="recordTimer" style="font-family: var(--mono); font-size: 0.9rem; color: var(--muted);">00:00</span>
+        <div class="dropzone">
+          <input id="fileInput" type="file" accept="audio/*" disabled />
+        </div>
+        <button id="resendBtn" disabled title="Re-send the last audio chunk to test cache hit latency">
+          ↻ Resend Last (Test Cache)
+        </button>
+      </div>
+
+      <div class="sample-box">
+        <strong>Try saying:</strong>
+        "Hi, my email is alice at example dot com, my phone is 415 555 0199, my social security number is 123 45 6789, and my card is 4111 1111 1111 1111."
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <h2 class="card-title" style="margin: 0;">3. Redacted Transcripts</h2>
+        <button id="clearBtn" style="padding: 5px 10px; font-size: 0.8rem;">Clear</button>
+      </div>
+      <div id="results" class="results">
+        <div class="empty-state">Connect to your EchoShield backend and record or upload an audio clip.</div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const TARGET_SAMPLE_RATE = 16000;
+    const MAX_CHUNK_BYTES = 2 * 1024 * 1024;
+    const MAX_RECORD_SECONDS = 55;
+    const REDACTION_TOKEN_RE = /(\[REDACTED_(?:EMAIL|PHONE|SSN|CC|API)\])/g;
+
+    const backendUrlInput = document.getElementById("backendUrl");
+    const languageSelect = document.getElementById("languageSelect");
+    const connectBtn = document.getElementById("connectBtn");
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+    const recordBtn = document.getElementById("recordBtn");
+    const recordTimer = document.getElementById("recordTimer");
+    const fileInput = document.getElementById("fileInput");
+    const resendBtn = document.getElementById("resendBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const resultsEl = document.getElementById("results");
+
+    let ws = null;
+    let lastWavBytes = null;
+    let audioCtx = null;
+    let mediaStream = null;
+    let scriptNode = null;
+    let recordedSamples = [];
+    let recordingStartMs = 0;
+    let timerInterval = null;
+    let isRecording = false;
+
+    function buildWsUrl(rawUrl, language) {
+      let trimmed = rawUrl.trim().replace(/\/+$/, "");
+      if (!trimmed) throw new Error("Please enter a backend URL.");
+      if (!/^(https?|wss?):\/\//i.test(trimmed)) {
+        trimmed = "https://" + trimmed;
+      }
+      const parsed = new URL(trimmed);
+      parsed.protocol = parsed.protocol === "https:" || parsed.protocol === "wss:" ? "wss:" : "ws:";
+      parsed.pathname = "/ws/audio";
+      parsed.search = "";
+      parsed.searchParams.set("encoding", "wav");
+      if (language) parsed.searchParams.set("language", language);
+      return parsed.toString();
+    }
+
+    function setStatus(state, text) {
+      statusDot.className = "dot " + state;
+      statusText.textContent = text;
+    }
+
+    function updateControls(connected) {
+      connectBtn.textContent = connected ? "Disconnect" : "Connect";
+      connectBtn.className = connected ? "" : "primary";
+      recordBtn.disabled = !connected;
+      fileInput.disabled = !connected;
+      resendBtn.disabled = !connected || !lastWavBytes;
+      backendUrlInput.disabled = connected;
+      languageSelect.disabled = connected;
+    }
+
+    function connect() {
+      if (ws) {
+        ws.close(1000, "user disconnect");
+        return;
+      }
+
+      let wsUrl;
+      try {
+        wsUrl = buildWsUrl(backendUrlInput.value, languageSelect.value);
+      } catch (err) {
+        setStatus("error", err.message);
+        return;
+      }
+
+      setStatus("connecting", "Connecting...");
+      connectBtn.disabled = true;
+
+      const socket = new WebSocket(wsUrl);
+      socket.binaryType = "arraybuffer";
+
+      socket.onopen = () => {
+        ws = socket;
+        connectBtn.disabled = false;
+        setStatus("connected", "Connected");
+        updateControls(true);
+      };
+
+      socket.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data);
+          renderMessage(payload);
+        } catch {
+          renderMessage({ type: "error", seq: "?", code: "bad_json", message: String(event.data) });
+        }
+      };
+
+      socket.onerror = () => {
+        setStatus("error", "WebSocket error (check URL / tunnel)");
+      };
+
+      socket.onclose = (event) => {
+        if (isRecording) stopRecording(false);
+        ws = null;
+        connectBtn.disabled = false;
+        updateControls(false);
+        const reason = event.reason ? ` (${event.reason})` : "";
+        setStatus(event.wasClean ? "" : "error", `Disconnected${reason}`);
+      };
+    }
+
+    function renderMessage(msg) {
+      const empty = resultsEl.querySelector(".empty-state");
+      if (empty) empty.remove();
+
+      const item = document.createElement("div");
+      item.className = "result-item";
+
+      const meta = document.createElement("div");
+      meta.className = "result-meta";
+
+      const seqBadge = document.createElement("span");
+      seqBadge.className = "badge";
+      seqBadge.textContent = `seq #${msg.seq}`;
+      meta.appendChild(seqBadge);
+
+      if (msg.type === "transcript") {
+        const latencyBadge = document.createElement("span");
+        latencyBadge.className = msg.duration_ms < 10 ? "badge ok" : "badge";
+        latencyBadge.textContent = `${msg.duration_ms.toFixed(1)} ms${msg.duration_ms < 10 ? " (cached/fast)" : ""}`;
+        meta.appendChild(latencyBadge);
+
+        const redactBadge = document.createElement("span");
+        redactBadge.className = msg.redaction_count > 0 ? "badge err" : "badge ok";
+        redactBadge.textContent = `${msg.redaction_count} redacted`;
+        meta.appendChild(redactBadge);
+
+        if (msg.language) {
+          const langBadge = document.createElement("span");
+          langBadge.className = "badge";
+          langBadge.textContent = msg.language;
+          meta.appendChild(langBadge);
+        }
+
+        if (msg.is_silent) {
+          const silentBadge = document.createElement("span");
+          silentBadge.className = "badge warn";
+          silentBadge.textContent = "silent";
+          meta.appendChild(silentBadge);
+        }
+
+        const transcript = document.createElement("div");
+        transcript.className = "transcript";
+        const text = msg.redacted_text || (msg.is_silent ? "(silence detected)" : "(empty transcript)");
+        const parts = text.split(REDACTION_TOKEN_RE);
+        for (const part of parts) {
+          if (!part) continue;
+          if (/^\[REDACTED_(?:EMAIL|PHONE|SSN|CC|API)\]$/.test(part)) {
+            const pill = document.createElement("span");
+            pill.className = "redacted-token";
+            pill.textContent = part;
+            transcript.appendChild(pill);
+          } else {
+            transcript.appendChild(document.createTextNode(part));
+          }
+        }
+
+        item.appendChild(meta);
+        item.appendChild(transcript);
+      } else {
+        const errBadge = document.createElement("span");
+        errBadge.className = "badge err";
+        errBadge.textContent = msg.code || "error";
+        meta.appendChild(errBadge);
+
+        const body = document.createElement("div");
+        body.className = "transcript";
+        body.textContent = msg.message || "Unknown server error";
+        item.appendChild(meta);
+        item.appendChild(body);
+      }
+
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "Raw JSON";
+      const pre = document.createElement("pre");
+      pre.textContent = JSON.stringify(msg, null, 2);
+      details.appendChild(summary);
+      details.appendChild(pre);
+      item.appendChild(details);
+
+      resultsEl.prepend(item);
+    }
+
+    function sendWavBuffer(arrayBuffer) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        setStatus("error", "Not connected");
+        return;
+      }
+      if (arrayBuffer.byteLength > MAX_CHUNK_BYTES) {
+        renderMessage({
+          type: "error",
+          seq: "-",
+          code: "chunk_too_large",
+          message: `Audio is ${(arrayBuffer.byteLength / 1024 / 1024).toFixed(2)} MB (max 2.00 MB per chunk).`,
+        });
+        return;
+      }
+      lastWavBytes = arrayBuffer;
+      resendBtn.disabled = false;
+      ws.send(arrayBuffer);
+    }
+
+    function encodeWavPcm16(floatSamples, sampleRate) {
+      const buffer = new ArrayBuffer(44 + floatSamples.length * 2);
+      const view = new DataView(buffer);
+
+      function writeStr(offset, str) {
+        for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+      }
+
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + floatSamples.length * 2, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); // PCM
+      view.setUint16(22, 1, true); // mono
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, floatSamples.length * 2, true);
+
+      let offset = 44;
+      for (let i = 0; i < floatSamples.length; i++) {
+        const s = Math.max(-1, Math.min(1, floatSamples[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+        offset += 2;
+      }
+      return buffer;
+    }
+
+    async function resampleTo16kMono(floatSamples, inputSampleRate) {
+      if (inputSampleRate === TARGET_SAMPLE_RATE) return floatSamples;
+      const durationSec = floatSamples.length / inputSampleRate;
+      const targetFrames = Math.max(1, Math.round(durationSec * TARGET_SAMPLE_RATE));
+      const offline = new OfflineAudioContext(1, targetFrames, TARGET_SAMPLE_RATE);
+      const audioBuf = offline.createBuffer(1, floatSamples.length, inputSampleRate);
+      audioBuf.copyToChannel(floatSamples, 0);
+      const src = offline.createBufferSource();
+      src.buffer = audioBuf;
+      src.connect(offline.destination);
+      src.start(0);
+      const rendered = await offline.startRendering();
+      return rendered.getChannelData(0);
+    }
+
+    async function startRecording() {
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        renderMessage({ type: "error", seq: "-", code: "mic_denied", message: err.message });
+        return;
+      }
+
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioCtx.createMediaStreamSource(mediaStream);
+      scriptNode = audioCtx.createScriptProcessor(4096, 1, 1);
+      const silentGain = audioCtx.createGain();
+      silentGain.gain.value = 0;
+      recordedSamples = [];
+
+      scriptNode.onaudioprocess = (event) => {
+        if (!isRecording) return;
+        const input = event.inputBuffer.getChannelData(0);
+        recordedSamples.push(new Float32Array(input));
+      };
+
+      source.connect(scriptNode);
+      scriptNode.connect(silentGain);
+      silentGain.connect(audioCtx.destination);
+
+      isRecording = true;
+      recordingStartMs = Date.now();
+      recordBtn.textContent = "■ Stop & Send";
+      recordBtn.classList.add("recording");
+      recordTimer.textContent = "00:00";
+
+      timerInterval = setInterval(() => {
+        const secs = Math.floor((Date.now() - recordingStartMs) / 1000);
+        const mm = String(Math.floor(secs / 60)).padStart(2, "0");
+        const ss = String(secs % 60).padStart(2, "0");
+        recordTimer.textContent = `${mm}:${ss}`;
+        if (secs >= MAX_RECORD_SECONDS) stopRecording(true);
+      }, 250);
+    }
+
+    async function stopRecording(shouldSend) {
+      isRecording = false;
+      clearInterval(timerInterval);
+      recordBtn.textContent = "● Start Recording";
+      recordBtn.classList.remove("recording");
+
+      const sampleRate = audioCtx ? audioCtx.sampleRate : TARGET_SAMPLE_RATE;
+
+      if (scriptNode) {
+        scriptNode.disconnect();
+        scriptNode = null;
+      }
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((t) => t.stop());
+        mediaStream = null;
+      }
+      if (audioCtx) {
+        await audioCtx.close();
+        audioCtx = null;
+      }
+
+      if (!shouldSend || recordedSamples.length === 0) return;
+
+      const totalLen = recordedSamples.reduce((acc, arr) => acc + arr.length, 0);
+      const merged = new Float32Array(totalLen);
+      let offset = 0;
+      for (const chunk of recordedSamples) {
+        merged.set(chunk, offset);
+        offset += chunk.length;
+      }
+      recordedSamples = [];
+
+      const resampled = await resampleTo16kMono(merged, sampleRate);
+      const wavBuffer = encodeWavPcm16(resampled, TARGET_SAMPLE_RATE);
+      sendWavBuffer(wavBuffer);
+    }
+
+    recordBtn.addEventListener("click", () => {
+      if (isRecording) stopRecording(true);
+      else startRecording();
+    });
+
+    fileInput.addEventListener("change", async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        const raw = await file.arrayBuffer();
+        const isWav = file.name.toLowerCase().endsWith(".wav") && raw.byteLength <= MAX_CHUNK_BYTES;
+        if (isWav) {
+          sendWavBuffer(raw);
+        } else {
+          // Transcode MP3/M4A/WebM or oversized WAV down to 16 kHz mono WAV in browser
+          const decodeCtx = new (window.AudioContext || window.webkitAudioContext)();
+          const decoded = await decodeCtx.decodeAudioData(raw.slice(0));
+          await decodeCtx.close();
+
+          const mono = new Float32Array(decoded.length);
+          for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+            const data = decoded.getChannelData(ch);
+            for (let i = 0; i < decoded.length; i++) mono[i] += data[i] / decoded.numberOfChannels;
+          }
+          const resampled = await resampleTo16kMono(mono, decoded.sampleRate);
+          sendWavBuffer(encodeWavPcm16(resampled, TARGET_SAMPLE_RATE));
+        }
+      } catch (err) {
+        renderMessage({ type: "error", seq: "-", code: "decode_failed", message: err.message });
+      } finally {
+        fileInput.value = "";
+      }
+    });
+
+    resendBtn.addEventListener("click", () => {
+      if (lastWavBytes) sendWavBuffer(lastWavBytes);
+    });
+
+    clearBtn.addEventListener("click", () => {
+      resultsEl.innerHTML = '<div class="empty-state">Cleared. Record or upload an audio clip to continue.</div>';
+    });
+
+    connectBtn.addEventListener("click", connect);
+    updateControls(false);
+  </script>
+</body>
+</html>
