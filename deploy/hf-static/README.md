@@ -1,7 +1,7 @@
 ---
 title: EchoShield Live Demo
 emoji: 🛡️
-colorFrom: slate
+colorFrom: gray
 colorTo: indigo
 sdk: static
 app_file: index.html
