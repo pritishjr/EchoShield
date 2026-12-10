@@ -10,7 +10,7 @@ pinned: false
 
 # EchoShield Static Frontend (Hugging Face Static Space)
 
-Browser client for [EchoShield](https://github.com) — connects over `wss://` to an EchoShield backend running on your Mac (via Cloudflare Quick Tunnel) or any hosted instance.
+Browser client for [EchoShield](https://github.com/pritishjr/EchoShield) — connects over `wss://` to an EchoShield backend running on your Mac (via Cloudflare Quick Tunnel) or any hosted instance.
 
 ## Quick Local + Tunnel Setup (Mac)
 
