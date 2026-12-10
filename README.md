@@ -9,18 +9,6 @@ Async, multi-core real-time audio transcription and zero-retention PII-redaction
 - **Two-tier cache:** In-process O(1) LRU+TTL `LocalCache` (Tier 1) backed by fail-open async Redis with a half-open circuit breaker (Tier 2). Cache keys automatically include encoding, sample rate, language, model, compute type, and a SHA-256 redaction ruleset hash.
 - **Observability & $0 hosting:** Exposes `/healthz`, `/readyz`, and Prometheus `/metrics`, with a production Docker Compose overlay (`docker-compose.prod.yml`) adding Caddy auto-TLS and localhost-only Prometheus + Grafana for Oracle Cloud Always Free ARM64.
 
-## Layout
-
-- `app/main.py` — FastAPI factory (`create_app`), logging bootstrap, lifespan & router wiring.
-- `app/api/websocket.py` — `/ws/audio` endpoint (API-key auth, query validation, `MAX_CONNECTIONS`, rate limit, `MAX_CHUNK_BYTES`, monotonic `seq`).
-- `app/api/health.py` — `/healthz`, `/readyz`, and Prometheus `/metrics`.
-- `app/services/pipeline.py` — Two-tier cache orchestration, pool `Semaphore` backpressure, timeouts, and background write draining.
-- `app/workers/` — Shared types (`types.py`), cgroup-aware `ProcessPoolExecutor` (`pool.py`), worker initializer (`init_worker.py`), and WAV/PCM16 decode + RMS silence gate + transcription (`transcribe.py`).
-- `app/redaction/patterns.py` — Deterministic sub-ms PII redactor (`redact_text`, `RULESET_VERSION`).
-- `app/cache/` — SHA-256 audio hashing, Tier 1 `LocalCache`, and Tier 2 `redis_cache`.
-- `deploy/` — Caddyfile, Prometheus config, auto-provisioned Grafana dashboard, OCI bootstrap script, and deployment runbook.
-- `scripts/` — Live microphone client (`mic_client.py`) and pipeline profiler (`profile_pipeline.py`).
-- `RESULTS.md` — Local Apple M1 / ARM64 Docker latency, Redis cache, concurrency, and redaction benchmarks.
 
 ## Quick Start
 
