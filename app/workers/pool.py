@@ -25,13 +25,15 @@ def create_pool() -> ProcessPoolExecutor:
         )
 
     worker_count = _resolve_worker_count()
+    cpu_threads = _resolve_cpu_threads()
     model_path = _resolve_model_path(settings.MODEL_NAME)
     # Explicit spawn avoids fork-after-threads deadlocks and remains CUDA-safe.
     mp_context = multiprocessing.get_context("spawn")
 
     logger.info(
-        "creating process pool: workers=%d model=%s device=%s compute_type=%s",
+        "creating process pool: workers=%d cpu_threads=%d model=%s device=%s compute_type=%s",
         worker_count,
+        cpu_threads,
         settings.MODEL_NAME,
         settings.DEVICE,
         settings.COMPUTE_TYPE,
@@ -46,6 +48,7 @@ def create_pool() -> ProcessPoolExecutor:
             settings.DEVICE,
             settings.COMPUTE_TYPE,
             settings.LOG_LEVEL,
+            cpu_threads,
         ),
     )
 
@@ -115,14 +118,22 @@ def _resolve_model_path(model_name: str) -> str:
         return download_model(model_name)
 
 
+def _effective_cpus() -> int:
+    host_cpus = os.cpu_count() or 2
+    cgroup_cpus = _cgroup_cpu_limit()
+    return min(host_cpus, cgroup_cpus) if cgroup_cpus is not None else host_cpus
+
+
+def _resolve_cpu_threads() -> int:
+    if settings.CPU_THREADS is not None:
+        return max(1, settings.CPU_THREADS)
+    return 2 if _effective_cpus() >= 3 else 1
+
+
 def _resolve_worker_count() -> int:
     if settings.POOL_WORKERS is not None:
         return max(1, settings.POOL_WORKERS)
-
-    host_cpus = os.cpu_count() or 2
-    cgroup_cpus = _cgroup_cpu_limit()
-    effective_cpus = min(host_cpus, cgroup_cpus) if cgroup_cpus is not None else host_cpus
-    return max(1, effective_cpus - 1)
+    return max(1, (_effective_cpus() - 1) // _resolve_cpu_threads())
 
 
 def _warm_up_workers(pool: ProcessPoolExecutor, worker_count: int) -> None:

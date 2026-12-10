@@ -18,6 +18,7 @@ class Settings(BaseSettings):
 
     # Worker pool & Whisper inference
     POOL_WORKERS: int | None = Field(default=None, ge=1, le=16)
+    CPU_THREADS: int | None = Field(default=None, ge=1, le=16)
     MODEL_NAME: str = "base"
     DEVICE: str = "cpu"
     COMPUTE_TYPE: str = "int8"
@@ -45,6 +46,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "POOL_WORKERS",
+        "CPU_THREADS",
         "WHISPER_LANGUAGE",
         "API_KEY",
         "MAX_INFLIGHT_POOL_TASKS",

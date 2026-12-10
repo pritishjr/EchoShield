@@ -15,6 +15,7 @@ def test_settings_defaults_are_cpu_safe() -> None:
     assert cfg.DEVICE == "cpu"
     assert cfg.COMPUTE_TYPE == "int8"
     assert cfg.POOL_WORKERS is None
+    assert cfg.CPU_THREADS is None
     assert cfg.LOCAL_CACHE_MAX_SIZE == 2048
     assert cfg.API_KEY is None
 
@@ -26,6 +27,7 @@ def test_settings_loads_env_example_and_coerces_blanks() -> None:
     assert cfg.DEVICE == "cpu"
     assert cfg.COMPUTE_TYPE == "int8"
     assert cfg.POOL_WORKERS is None
+    assert cfg.CPU_THREADS is None
     assert cfg.WHISPER_LANGUAGE is None
     assert cfg.API_KEY is None
     assert cfg.MAX_INFLIGHT_POOL_TASKS is None
@@ -34,9 +36,13 @@ def test_settings_loads_env_example_and_coerces_blanks() -> None:
 
 def test_settings_ignores_extra_env_vars(tmp_path) -> None:
     env_file = tmp_path / ".env"
-    env_file.write_text("DOMAIN=echoshield.duckdns.org\nPOOL_WORKERS=   \n", encoding="utf-8")
+    env_file.write_text(
+        "DOMAIN=echoshield.duckdns.org\nPOOL_WORKERS=   \nCPU_THREADS=  \n",
+        encoding="utf-8",
+    )
     cfg = Settings(_env_file=env_file)
     assert cfg.POOL_WORKERS is None
+    assert cfg.CPU_THREADS is None
 
 
 def test_setup_logging_configures_root_and_connection_id() -> None:

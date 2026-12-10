@@ -134,9 +134,20 @@ def test_cgroup_cpu_limit_and_worker_count_resolution(tmp_path, monkeypatch) -> 
     )
 
     monkeypatch.setattr(worker_pool.settings, "POOL_WORKERS", None)
+    monkeypatch.setattr(worker_pool.settings, "CPU_THREADS", None)
     monkeypatch.setattr(worker_pool.os, "cpu_count", lambda: 16)
-    monkeypatch.setattr(worker_pool, "_cgroup_cpu_limit", lambda: 4)
+    monkeypatch.setattr(worker_pool, "_cgroup_cpu_limit", lambda: 8)
+    assert worker_pool._resolve_cpu_threads() == 2
     assert worker_pool._resolve_worker_count() == 3
+
+    monkeypatch.setattr(worker_pool, "_cgroup_cpu_limit", lambda: 2)
+    assert worker_pool._resolve_cpu_threads() == 1
+    assert worker_pool._resolve_worker_count() == 1
+
+    monkeypatch.setattr(worker_pool, "_cgroup_cpu_limit", lambda: 8)
+    monkeypatch.setattr(worker_pool.settings, "CPU_THREADS", 4)
+    assert worker_pool._resolve_cpu_threads() == 4
+    assert worker_pool._resolve_worker_count() == 1
 
     monkeypatch.setattr(worker_pool.settings, "POOL_WORKERS", 2)
     assert worker_pool._resolve_worker_count() == 2
@@ -155,6 +166,7 @@ def test_create_pool_resets_singleton_if_warmup_fails(monkeypatch) -> None:
 
     monkeypatch.setattr(worker_pool, "_pool", None)
     monkeypatch.setattr(worker_pool, "_resolve_worker_count", lambda: 1)
+    monkeypatch.setattr(worker_pool, "_resolve_cpu_threads", lambda: 2)
     monkeypatch.setattr(worker_pool, "_resolve_model_path", lambda name: name)
     monkeypatch.setattr(worker_pool, "ProcessPoolExecutor", _FakePool)
     monkeypatch.setattr(
