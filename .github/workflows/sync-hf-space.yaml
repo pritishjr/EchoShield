@@ -1,0 +1,24 @@
+name: Sync Static Space to Hugging Face
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/hf-static/**"
+      - ".github/workflows/sync-hf-space.yml"
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: huggingface/hub-sync@v0.3.0
+        with:
+          github_repo_id: ${{ github.repository }}
+          huggingface_repo_id: pritishjr/EchoShield
+          hf_token: ${{ secrets.HF_TOKEN }}
+          repo_type: space
+          space_sdk: static
+          subdirectory: deploy/hf-static
